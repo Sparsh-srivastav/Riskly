@@ -1,11 +1,16 @@
 ﻿from datetime import datetime, timezone
 from types import SimpleNamespace
 from uuid import uuid4
-import pytest
+from fastapi.testclient import TestClient
 from fastapi import HTTPException
 from pydantic import ValidationError
+import pytest
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
 
-from app.core.security import require_admin
+from app.core.database import Base, get_db
+from app.core.security import get_current_user, require_admin
+from app.main import app
 from app.routes.report import analyze_message
 from app.schemas.auth import RegisterRequest
 from app.schemas.report import MessageScanRequest
@@ -73,3 +78,50 @@ def test_analyze_message_flags_phishing_without_storing_raw_body():
     assert "credential_or_otp_lure" in res.signals_detected
     assert res.raw_content_stored is False
 
+
+def test_api_admin_status_forbidden_and_message_scan_endpoint(tmp_path):
+    db_file = tmp_path / "test_api.db"
+    engine = create_engine(f"sqlite:///{db_file}", connect_args={"check_same_thread": False})
+    TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+    Base.metadata.create_all(bind=engine)
+
+    analyst_user = SimpleNamespace(
+        id=uuid4(),
+        email="analyst@riskly.example",
+        role="analyst",
+        created_at=datetime.now(timezone.utc),
+    )
+
+    def override_get_db():
+        db = TestingSessionLocal()
+        try:
+            yield db
+        finally:
+            db.close()
+
+    def override_current_user():
+        return analyst_user
+
+    app.dependency_overrides[get_db] = override_get_db
+    app.dependency_overrides[get_current_user] = override_current_user
+    try:
+        client = TestClient(app)
+        admin_resp = client.get("/auth/admin/status")
+        assert admin_resp.status_code == 403
+
+        scan_resp = client.post(
+            "/reports/analyze-message",
+            json={
+                "channel": "sms",
+                "sender": "HDFCBK",
+                "content": "URGENT: Verify account now or pay 10 INR via fraud@okicici at http://verify-kyc.example",
+                "consent_granted": True,
+            },
+        )
+        assert scan_resp.status_code == 200
+        body = scan_resp.json()
+        assert body["raw_content_stored"] is False
+        assert body["risk_score"] >= 40
+    finally:
+        app.dependency_overrides.clear()
+        engine.dispose()
