@@ -1,8 +1,8 @@
-﻿import React, { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { 
   ShieldAlert, Activity, Search, RefreshCw, AlertTriangle, 
-  Send, KeyRound, Zap, ChevronRight, Database, TrendingUp, Users,
-  BarChart3, Filter, Radio, ShieldCheck, Terminal
+  Send, KeyRound, Database, TrendingUp,
+  BarChart3, Radio
 } from 'lucide-react';
 import { downloadCSV, downloadJSON } from './utils/dossierExport';
 
@@ -21,7 +21,7 @@ const api = async (path, method = 'GET', body = null, token = null) => {
   });
 
   const data = await res.json().catch(() => ({}));
-    if (res.status === 401 && !body?._retry && !path.startsWith('/auth/login') && !path.startsWith('/auth/refresh')) { const rt = localStorage.getItem('refresh_token'); if (rt) { try { const rfRes = await fetch(`${API_BASE}/auth/refresh`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ refresh_token: rt }) }); const rfData = await rfRes.json().catch(() => ({})); if (rfRes.ok && rfData.access_token) { localStorage.setItem('token', rfData.access_token); if (rfData.refresh_token) localStorage.setItem('refresh_token', rfData.refresh_token); return await api(path, method, { ...(body || {}), _retry: true }, rfData.access_token); } } catch {} } localStorage.removeItem('token'); localStorage.removeItem('refresh_token'); }
+    if (res.status === 401 && !body?._retry && !path.startsWith('/auth/login') && !path.startsWith('/auth/refresh')) { const rt = localStorage.getItem('refresh_token'); if (rt) { try { const rfRes = await fetch(`${API_BASE}/auth/refresh`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ refresh_token: rt }) }); const rfData = await rfRes.json().catch(() => ({})); if (rfRes.ok && rfData.access_token) { localStorage.setItem('token', rfData.access_token); if (rfData.refresh_token) localStorage.setItem('refresh_token', rfData.refresh_token); return await api(path, method, { ...(body || {}), _retry: true }, rfData.access_token); } } catch { /* ignored */ } } localStorage.removeItem('token'); localStorage.removeItem('refresh_token'); }
   if (!res.ok) {
     const msg = Array.isArray(data.detail)
       ? data.detail.map(d => `${d.loc ? d.loc.slice(-1)[0] : 'field'}: ${d.msg}`).join(', ')
@@ -88,13 +88,16 @@ export default function App() {
     try {
       const data = await api('/reports/analytics/summary');
       setMetrics(data);
-    } catch (e) {}
+    } catch { /* ignored */ }
   };
 
   useEffect(() => {
-    fetchMetrics();
+    const initialTimer = setTimeout(fetchMetrics, 0);
     const interval = setInterval(fetchMetrics, 4000);
-    return () => clearInterval(interval);
+    return () => {
+      clearTimeout(initialTimer);
+      clearInterval(interval);
+    };
   }, []);
 
   useEffect(() => {
@@ -121,7 +124,7 @@ export default function App() {
               categories: currCats
             };
           });
-        } catch {}
+        } catch { /* ignored */ }
       };
       ws.onclose = () => {
         setWsStatus('Reconnecting');
@@ -136,7 +139,7 @@ export default function App() {
     };
   }, []);
 
-  useEffect(() => { if (!token) return; let active = true; (async () => { try { const me = await api('/auth/me', 'GET', null, token); if (active) setCurrentUser(me); } catch { const rt = localStorage.getItem('refresh_token'); if (!rt) { if (active) { localStorage.removeItem('token'); setToken(''); setCurrentUser(null); } return; } try { const rf = await api('/auth/refresh', 'POST', { refresh_token: rt }); localStorage.setItem('token', rf.access_token); if (rf.refresh_token) localStorage.setItem('refresh_token', rf.refresh_token); if (active) { setToken(rf.access_token); const me = await api('/auth/me', 'GET', null, rf.access_token); if (active) setCurrentUser(me); } } catch { localStorage.removeItem('token'); localStorage.removeItem('refresh_token'); if (active) { setToken(''); setCurrentUser(null); } } } })(); return () => { active = false; }; }, []);
+  useEffect(() => { if (!token) return; let active = true; (async () => { try { const me = await api('/auth/me', 'GET', null, token); if (active) setCurrentUser(me); } catch { const rt = localStorage.getItem('refresh_token'); if (!rt) { if (active) { localStorage.removeItem('token'); setToken(''); setCurrentUser(null); } return; } try { const rf = await api('/auth/refresh', 'POST', { refresh_token: rt }); localStorage.setItem('token', rf.access_token); if (rf.refresh_token) localStorage.setItem('refresh_token', rf.refresh_token); if (active) { setToken(rf.access_token); const me = await api('/auth/me', 'GET', null, rf.access_token); if (active) setCurrentUser(me); } } catch { localStorage.removeItem('token'); localStorage.removeItem('refresh_token'); if (active) { setToken(''); setCurrentUser(null); } } } })(); return () => { active = false; }; }, [token]);
 
   const handleLogin = async (e) => {
     e.preventDefault();
@@ -606,7 +609,7 @@ export default function App() {
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', marginBottom: '12px', flexWrap: 'wrap' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                 <button type="button" onClick={() => { if (streamPaused) { setReports(prev => [...bufferedReports, ...prev].slice(0, 50)); setBufferedReports([]); setStreamPaused(false); } else { setStreamPaused(true); } }} style={{ fontSize: '10px', background: streamPaused ? 'rgba(245, 158, 11, 0.15)' : '#10141D', color: streamPaused ? '#fbbf24' : '#e2e8f0', border: streamPaused ? '1px solid rgba(245, 158, 11, 0.35)' : '1px solid rgba(255,255,255,0.08)', padding: '3px 9px', borderRadius: '5px', cursor: 'pointer', fontWeight: '600' }}>{streamPaused ? `Resume Stream${bufferedReports.length ? ` (+${bufferedReports.length})` : ''}` : 'Pause Stream'}</button>
-                <button type="button" onClick={() => { try { if (wsRef.current) wsRef.current.close(); } catch {} setWsStatus('Reconnecting'); }} style={{ fontSize: '10px', background: '#10141D', color: '#94a3b8', border: '1px solid rgba(255,255,255,0.08)', padding: '3px 8px', borderRadius: '5px', cursor: 'pointer' }}>Reconnect WS</button>
+                <button type="button" onClick={() => { try { if (wsRef.current) wsRef.current.close(); } catch { /* ignored */ } setWsStatus('Reconnecting'); }} style={{ fontSize: '10px', background: '#10141D', color: '#94a3b8', border: '1px solid rgba(255,255,255,0.08)', padding: '3px 8px', borderRadius: '5px', cursor: 'pointer' }}>Reconnect WS</button>
               </div>
               <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
                 <button

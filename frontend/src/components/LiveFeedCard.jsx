@@ -1,4 +1,3 @@
-﻿import React from 'react';
 import { motion } from 'framer-motion';
 import { Flame, Phone, Mail, Clock, AlertOctagon } from 'lucide-react';
 
