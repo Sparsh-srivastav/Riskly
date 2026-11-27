@@ -14,6 +14,7 @@ from app.main import app
 from app.routes.report import analyze_message
 from app.schemas.auth import RegisterRequest
 from app.schemas.report import MessageScanRequest
+from app.services.ws_manager import ConnectionManager
 
 
 class DummyQuery:
@@ -380,3 +381,29 @@ def test_recidivism_multiplier_and_analytics_summary(tmp_path):
     finally:
         app.dependency_overrides.clear()
         engine.dispose()
+
+
+@pytest.mark.anyio
+async def test_connection_manager_prunes_failing_socket():
+    class HealthySocket:
+        def __init__(self):
+            self.sent = []
+
+        async def send_json(self, payload):
+            self.sent.append(payload)
+
+    class BrokenSocket:
+        async def send_json(self, payload):
+            raise RuntimeError("socket closed")
+
+    mgr = ConnectionManager()
+    healthy = HealthySocket()
+    broken = BrokenSocket()
+    mgr.active_connections.extend([broken, healthy])
+
+    event = {"event_type": "triage_mutation", "id": "abc-123"}
+    await mgr.broadcast(event)
+
+    assert healthy.sent == [event]
+    assert broken not in mgr.active_connections
+    assert mgr.active_connections == [healthy]
