@@ -79,6 +79,26 @@ def test_analyze_message_flags_phishing_without_storing_raw_body():
     assert res.raw_content_stored is False
 
 
+def test_analyze_benign_message_stays_low_risk():
+    user = SimpleNamespace(
+        id=uuid4(),
+        email="analyst@riskly.example",
+        role="analyst",
+        created_at=datetime.now(timezone.utc),
+    )
+    payload = MessageScanRequest(
+        channel="email",
+        sender="team@riskly.example",
+        subject="Weekly triage sync",
+        content="Sharing the weekly threat triage notes and dashboard metrics for review.",
+        consent_granted=True,
+    )
+    res = analyze_message(payload=payload, current_user=user, db=DummyDB())
+    assert res.risk_level == "LOW"
+    assert res.risk_score < 40
+    assert res.raw_content_stored is False
+
+
 def test_api_admin_status_forbidden_and_message_scan_endpoint(tmp_path):
     db_file = tmp_path / "test_api.db"
     engine = create_engine(f"sqlite:///{db_file}", connect_args={"check_same_thread": False})
