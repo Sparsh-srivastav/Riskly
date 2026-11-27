@@ -11,7 +11,7 @@ from sqlalchemy.orm import sessionmaker
 from app.core.database import Base, get_db
 from app.core.security import get_current_user, require_admin
 from app.main import app
-from app.routes.report import analyze_message
+from app.routes.report import analyze_message, _extract_candidates
 from app.schemas.auth import RegisterRequest
 from app.schemas.report import MessageScanRequest
 from app.services.ws_manager import ConnectionManager
@@ -407,3 +407,17 @@ async def test_connection_manager_prunes_failing_socket():
     assert healthy.sent == [event]
     assert broken not in mgr.active_connections
     assert mgr.active_connections == [healthy]
+
+
+def test_extract_candidates_deduplicates_email_vs_upi_and_strips_punctuation():
+    extracted = _extract_candidates(
+        "Visit https://phish.example/login. Contact support@bank.example or pay mule@okicici or call +91 9876543210 (ref 1234).",
+        sender="alerts@bank.example",
+    )
+    types_and_vals = {(t, v) for t, v in extracted}
+    assert ("url", "https://phish.example/login") in types_and_vals
+    assert ("email", "support@bank.example") in types_and_vals
+    assert ("upi", "mule@okicici") in types_and_vals
+    assert ("upi", "support@bank.example") not in types_and_vals
+    assert any(t == "phone" and "9876543210" in v for t, v in extracted)
+    assert not any(t == "phone" and v == "1234" for t, v in extracted)
