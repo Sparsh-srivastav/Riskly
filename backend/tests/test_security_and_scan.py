@@ -153,3 +153,51 @@ def test_health_and_websocket_feed_handshake():
     assert health_resp.status_code == 200
     with client.websocket_connect("/ws/feed"):
         pass
+
+
+def test_create_report_broadcasts_over_ws_feed(tmp_path):
+    db_file = tmp_path / "test_ws_feed.db"
+    engine = create_engine(f"sqlite:///{db_file}", connect_args={"check_same_thread": False})
+    TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+    Base.metadata.create_all(bind=engine)
+
+    analyst_user = SimpleNamespace(
+        id=uuid4(),
+        email="analyst@riskly.example",
+        role="analyst",
+        created_at=datetime.now(timezone.utc),
+    )
+
+    def override_get_db():
+        db = TestingSessionLocal()
+        try:
+            yield db
+        finally:
+            db.close()
+
+    def override_current_user():
+        return analyst_user
+
+    app.dependency_overrides[get_db] = override_get_db
+    app.dependency_overrides[get_current_user] = override_current_user
+    try:
+        client = TestClient(app)
+        with client.websocket_connect("/ws/feed") as ws:
+            resp = client.post(
+                "/reports",
+                json={
+                    "contact_type": "upi",
+                    "contact_value": "badactor@okicici",
+                    "report_type": "fraud",
+                    "description": "Fake refund request",
+                    "evidence": "UPI collect note",
+                },
+            )
+            assert resp.status_code == 201
+            event = ws.receive_json()
+            assert event["contact_value"] == "badactor@okicici"
+            assert event["report_type"] == "fraud"
+            assert event["ml_risk_score"] == 85
+    finally:
+        app.dependency_overrides.clear()
+        engine.dispose()
