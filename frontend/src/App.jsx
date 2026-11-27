@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+﻿import { useState, useEffect, useRef } from 'react';
 import { 
   ShieldAlert, Activity, Search, RefreshCw, AlertTriangle, 
   Send, KeyRound, Database, TrendingUp,
@@ -109,6 +109,20 @@ export default function App() {
       ws.onmessage = (e) => {
         try {
           const item = JSON.parse(e.data);
+          if (item.event_type === 'triage_mutation') {
+            const patchRow = (row) => {
+              if (row.id !== item.id) return row;
+              return {
+                ...row,
+                urgency_level: item.urgency_level ?? row.urgency_level,
+                ml_risk_score: item.ml_risk_score ?? row.ml_risk_score,
+                status: item.urgency_level === 'critical' ? 'escalated' : row.status,
+              };
+            };
+            setReports(prev => prev.map(patchRow));
+            setBufferedReports(prev => prev.map(patchRow));
+            return;
+          }
           if (streamPausedRef.current) {
             setBufferedReports(prev => [item, ...prev.slice(0, 99)]);
           } else {
@@ -1030,6 +1044,7 @@ export default function App() {
     </div>
   );
 }
+
 
 
 
