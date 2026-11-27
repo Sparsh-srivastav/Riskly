@@ -263,3 +263,61 @@ def test_triage_mutation_broadcasts_and_validates_uuid(tmp_path):
     finally:
         app.dependency_overrides.clear()
         engine.dispose()
+
+
+def test_reputation_and_lookup_endpoints(tmp_path):
+    db_file = tmp_path / "test_lookup_rep.db"
+    engine = create_engine(f"sqlite:///{db_file}", connect_args={"check_same_thread": False})
+    TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+    Base.metadata.create_all(bind=engine)
+
+    analyst_user = SimpleNamespace(
+        id=uuid4(),
+        email="analyst@riskly.example",
+        role="analyst",
+        created_at=datetime.now(timezone.utc),
+    )
+
+    def override_get_db():
+        db = TestingSessionLocal()
+        try:
+            yield db
+        finally:
+            db.close()
+
+    def override_current_user():
+        return analyst_user
+
+    app.dependency_overrides[get_db] = override_get_db
+    app.dependency_overrides[get_current_user] = override_current_user
+    try:
+        client = TestClient(app)
+        base_rep = client.get("/reports/reputation", params={"contact_type": "upi", "contact_value": "unknown@okhdfc"})
+        assert base_rep.status_code == 200
+        assert base_rep.json()["score"] == 0
+        assert base_rep.json()["report_count"] == 0
+
+        create_resp = client.post(
+            "/reports",
+            json={
+                "contact_type": "upi",
+                "contact_value": "phish-lookup@okhdfc",
+                "report_type": "impersonation",
+                "description": "Fake bank support handle",
+                "evidence": "Caller ID log",
+            },
+        )
+        assert create_resp.status_code == 201
+
+        rep_after = client.get("/reports/reputation", params={"contact_type": "upi", "contact_value": "phish-lookup@okhdfc"})
+        assert rep_after.status_code == 200
+        assert rep_after.json()["report_count"] == 1
+        assert rep_after.json()["score"] == 35
+
+        lookup_resp = client.get("/reports/lookup", params={"q": "phish-lookup"})
+        assert lookup_resp.status_code == 200
+        assert lookup_resp.json()["total_matches"] == 1
+        assert lookup_resp.json()["results"][0]["contact_value"] == "phish-lookup@okhdfc"
+    finally:
+        app.dependency_overrides.clear()
+        engine.dispose()
