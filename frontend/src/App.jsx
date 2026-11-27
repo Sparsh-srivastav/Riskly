@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import { downloadCSV, downloadJSON } from './utils/dossierExport';
 
+import { applyTriageMutationToRows } from './utils/triageStream.js';
 const API_BASE = 'http://127.0.0.1:8000';
 const WS_BASE = 'ws://127.0.0.1:8000/ws/feed';
 
@@ -110,17 +111,8 @@ export default function App() {
         try {
           const item = JSON.parse(e.data);
           if (item.event_type === 'triage_mutation') {
-            const patchRow = (row) => {
-              if (row.id !== item.id) return row;
-              return {
-                ...row,
-                urgency_level: item.urgency_level ?? row.urgency_level,
-                ml_risk_score: item.ml_risk_score ?? row.ml_risk_score,
-                status: item.urgency_level === 'critical' ? 'escalated' : row.status,
-              };
-            };
-            setReports(prev => prev.map(patchRow));
-            setBufferedReports(prev => prev.map(patchRow));
+            setReports(prev => applyTriageMutationToRows(prev, item));
+            setBufferedReports(prev => applyTriageMutationToRows(prev, item));
             return;
           }
           if (streamPausedRef.current) {
@@ -1044,6 +1036,7 @@ export default function App() {
     </div>
   );
 }
+
 
 
 
