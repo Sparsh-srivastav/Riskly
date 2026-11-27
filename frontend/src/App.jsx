@@ -17,7 +17,7 @@ const api = async (path, method = 'GET', body = null, token = null) => {
   const res = await fetch(`${API_BASE}${path}`, {
     method,
     headers,
-    ...(body ? (() => { const { _retry, ...rest } = body; return Object.keys(rest).length ? { body: JSON.stringify(rest) } : {}; })() : {})
+    ...(body ? (() => { const rest = Object.fromEntries(Object.entries(body).filter(([k]) => k !== '_retry')); return Object.keys(rest).length ? { body: JSON.stringify(rest) } : {}; })() : {})
   });
 
   const data = await res.json().catch(() => ({}));
