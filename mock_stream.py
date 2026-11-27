@@ -1,55 +1,89 @@
+﻿import random
 import time
-import random
 import requests
 
-API_URL = "http://127.0.0.1:8000/reports"
+BASE_URL = "http://127.0.0.1:8000"
+LOGIN_URL = f"{BASE_URL}/auth/login"
+REGISTER_URL = f"{BASE_URL}/auth/register"
+REPORTS_URL = f"{BASE_URL}/reports"
 
-MOCK_IDENTITIES = [
-    ("phone", "+919811223344", "impersonation", "Fake electricity department bill suspension call."),
-    ("email", "alert-security@login-verify99.net", "phishing", "Banking credential harvesting page mimicking HDFC netbanking."),
-    ("upi", "refund-support@okhdfcbank", "fraud", "QR code refund fraud requesting immediate PIN entry."),
-    ("url", "https://kyc-update-portal-axis.com", "phishing", "Malicious phishing clone harvesting Aadhaar and PAN card details."),
-    ("phone", "+919988776655", "spam", "Automated pre-recorded personal loan telemarketing robocall."),
-    ("bank_account", "SBIN0001234-998822331", "fraud", "Mule account associated with illicit telegram investment tasks."),
-    ("url", "https://free-crypto-giveaway-airdrop.org", "fraud", "Drainer smart contract scam asking for wallet signature.")
+USER_PAYLOAD = {
+    "email": "simulator@riskly.internal",
+    "password": "SimulatorPassword123!",
+    "role": "analyst"
+}
+
+REPORT_TYPES = ["fraud", "phishing", "spam", "impersonation", "harassment"]
+
+SAMPLE_DESCRIPTIONS = [
+    "Fake lottery prize scam call requesting OTP.",
+    "Phishing SMS impersonating bank customer support.",
+    "UPI request scam via fake marketplace listing.",
+    "Fraudulent investment scheme promising high returns.",
+    "Malicious URL distributing banking trojan."
 ]
 
-def main():
-    print("[*] Starting Riskly Ingestion Stream Telemetry...")
-    count = 0
-    while True:
-        try:
-            ctype, cval, rtype, desc = random.choice(MOCK_IDENTITIES)
-            
-            if ctype == "phone":
-                cval = f"+9198{random.randint(10000000, 99999999)}"
-            elif ctype == "url":
-                cval = f"https://secure-login-update{random.randint(10, 99)}.com"
-            elif ctype == "email":
-                cval = f"alert{random.randint(100, 999)}@phishdomain.com"
-            elif ctype == "upi":
-                cval = f"user{random.randint(100, 999)}@okhdfcbank"
+def get_auth_token() -> str:
+    try:
+        requests.post(REGISTER_URL, json=USER_PAYLOAD, timeout=3)
+    except Exception:
+        pass
 
-            payload = {
-                "contact_type": ctype,
-                "contact_value": cval,
-                "report_type": rtype,
-                "description": desc,
-                "evidence": None
-            }
-            
-            r = requests.post(API_URL, json=payload, timeout=5)
-            if r.status_code in [200, 201]:
-                count += 1
-                data = r.json()
-                print(f"[+] Ingested #{count}: {cval} ({rtype.upper()}) | ML: {data.get('ml_risk_score')}%")
-            else:
-                print(f"[-] HTTP {r.status_code}: {r.text}")
+    resp = requests.post(
+        LOGIN_URL,
+        json={"email": USER_PAYLOAD["email"], "password": USER_PAYLOAD["password"]},
+        timeout=3
+    )
+    if resp.status_code == 200:
+        return resp.json().get("access_token")
+    raise RuntimeError(f"Authentication failed: {resp.status_code} - {resp.text}")
 
-        except Exception as err:
-            print(f"[!] Stream error: {err}")
-
-        time.sleep(random.uniform(1.2, 2.2))
+def generate_sample_entity():
+    c_type = random.choice(["phone", "upi", "email", "bank_account", "url"])
+    if c_type == "phone":
+        c_val = f"+91{random.randint(7000000000, 9999999999)}"
+    elif c_type == "upi":
+        c_val = f"user{random.randint(100, 999)}@okhdfcbank"
+    elif c_type == "email":
+        c_val = f"alert{random.randint(100, 999)}@phishdomain.com"
+    elif c_type == "bank_account":
+        c_val = f"{random.randint(10000000000, 99999999999)}"
+    else:
+        c_val = f"https://secure-login-update{random.randint(10, 99)}.com"
+    return c_type, c_val
 
 if __name__ == "__main__":
-    main()
+    print("Authenticating stream simulator...")
+    token = get_auth_token()
+    print("Simulator authenticated successfully.")
+    print("Starting Riskly Real-Time Stream Simulator...")
+
+    while True:
+        c_type, c_val = generate_sample_entity()
+        payload = {
+            "contact_type": c_type,
+            "contact_value": c_val,
+            "report_type": random.choice(REPORT_TYPES),
+            "description": random.choice(SAMPLE_DESCRIPTIONS),
+            "evidence": "simulated_stream_evidence"
+        }
+
+        headers = {"Authorization": f"Bearer {token}"}
+
+        try:
+            response = requests.post(REPORTS_URL, json=payload, headers=headers, timeout=5)
+
+            # Auto re-authenticate if token expires or server restarted
+            if response.status_code == 401:
+                print("Token expired or unauthorized (401). Refreshing token...")
+                token = get_auth_token()
+                headers = {"Authorization": f"Bearer {token}"}
+                response = requests.post(REPORTS_URL, json=payload, headers=headers, timeout=5)
+
+            print(f"Submitted Incident: [{c_type.upper()}] {c_val}, Status: {response.status_code}")
+        except requests.exceptions.Timeout:
+            print("Server took longer than 5s to respond.")
+        except Exception as e:
+            print(f"Connection Error: {e}")
+
+        time.sleep(2)
