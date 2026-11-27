@@ -421,3 +421,62 @@ def test_extract_candidates_deduplicates_email_vs_upi_and_strips_punctuation():
     assert ("upi", "support@bank.example") not in types_and_vals
     assert any(t == "phone" and "9876543210" in v for t, v in extracted)
     assert not any(t == "phone" and v == "1234" for t, v in extracted)
+
+
+def test_analyze_message_amplifies_score_from_prior_entity_reports(tmp_path):
+    db_file = tmp_path / "test_scan_entity_rep.db"
+    engine = create_engine(f"sqlite:///{db_file}", connect_args={"check_same_thread": False})
+    TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+    Base.metadata.create_all(bind=engine)
+
+    analyst_user = SimpleNamespace(
+        id=uuid4(),
+        email="analyst@riskly.example",
+        role="analyst",
+        created_at=datetime.now(timezone.utc),
+    )
+
+    def override_get_db():
+        db = TestingSessionLocal()
+        try:
+            yield db
+        finally:
+            db.close()
+
+    def override_current_user():
+        return analyst_user
+
+    app.dependency_overrides[get_db] = override_get_db
+    app.dependency_overrides[get_current_user] = override_current_user
+    try:
+        client = TestClient(app)
+        create_resp = client.post(
+            "/reports",
+            json={
+                "contact_type": "upi",
+                "contact_value": "known-mule@okicici",
+                "report_type": "fraud",
+                "description": "Prior reported mule handle",
+                "evidence": "Ledger entry",
+            },
+        )
+        assert create_resp.status_code == 201
+
+        scan_resp = client.post(
+            "/reports/analyze-message",
+            json={
+                "channel": "sms",
+                "content": "Send money to known-mule@okicici for invoice settlement.",
+                "consent_granted": True,
+            },
+        )
+        assert scan_resp.status_code == 200
+        body = scan_resp.json()
+        assert body["risk_score"] > 0
+        assert any(
+            ent["normalized_value"] == "known-mule@okicici" and ent["report_count"] == 1
+            for ent in body["extracted_entities"]
+        )
+    finally:
+        app.dependency_overrides.clear()
+        engine.dispose()
