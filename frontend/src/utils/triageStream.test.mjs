@@ -19,4 +19,11 @@ assert.equal(patched[0].ml_risk_score, 94);
 assert.equal(patched[0].status, 'escalated');
 assert.deepEqual(patched[1], initialRows[1]);
 
+const unchanged = applyTriageMutationToRows(initialRows, {
+  event_type: 'report_created',
+  id: 'r-1',
+  urgency_level: 'critical',
+});
+assert.deepEqual(unchanged, initialRows);
+
 console.log('triageStream tests passed');
