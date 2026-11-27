@@ -16,6 +16,7 @@ jobs:
       DATABASE_URL: sqlite:///./ci_test.db
       JWT_SECRET: ci-test-secret-key-for-verification-only
       KAFKA_BOOTSTRAP_SERVERS: localhost:9092
+      PYTHONPATH: ${{ github.workspace }}/backend
     steps:
       - uses: actions/checkout@v4
 
@@ -33,7 +34,7 @@ jobs:
         run: python -c "from app.main import app; paths = app.openapi().get('paths', {}); assert '/auth/admin/status' in paths; assert '/reports/analyze-message' in paths; print('Verified routes:', sorted(paths.keys()))"
 
       - name: Run unit and schema tests
-        run: pytest -v
+        run: python -m pytest -v
 
   frontend:
     runs-on: ubuntu-latest
