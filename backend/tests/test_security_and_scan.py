@@ -233,6 +233,9 @@ def test_triage_mutation_broadcasts_and_validates_uuid(tmp_path):
         bad_resp = client.patch("/reports/not-a-valid-uuid/triage", json={"status": "escalated"})
         assert bad_resp.status_code == 400
 
+        missing_resp = client.patch(f"/reports/{uuid4()}/triage", json={"status": "escalated"})
+        assert missing_resp.status_code == 404
+
         with client.websocket_connect("/ws/feed") as ws:
             create_resp = client.post(
                 "/reports",
