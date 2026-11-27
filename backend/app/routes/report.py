@@ -1,7 +1,8 @@
 ﻿from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 from sqlalchemy import func
-from typing import Optional
+import re
+from typing import Optional, List, Tuple
 from pydantic import BaseModel
 import uuid
 
@@ -9,9 +10,11 @@ from app.core.database import get_db
 from app.models.report import Report
 from app.models.contact_identity import ContactIdentity
 from app.models.user import User
-from app.schemas.report import ReportCreate
+from app.core.normalizer import normalize_identifier, NormalizationError
+from app.schemas.report import ReportCreate, MessageScanRequest, MessageScanResponse, ExtractedEntityRisk
+from app.services.reputation import calculate_identity_reputation
 from app.services.ws_manager import manager
-from app.routes.auth import get_current_user
+from app.core.security import get_current_user, require_role
 
 router = APIRouter(prefix="/reports", tags=["Reports"])
 
@@ -182,6 +185,7 @@ async def create_report(
 async def update_report_triage(
     report_id: str,
     payload: TriageUpdate,
+    current_user: User = Depends(require_role(["analyst", "admin"])),
     db: Session = Depends(get_db),
 ):
     try:
@@ -247,3 +251,170 @@ def lookup_threat(q: str, db: Session = Depends(get_db)):
         })
 
     return {"query": query, "total_matches": len(results), "results": results}
+
+
+URL_PATTERN = re.compile(r"https?://[^\s<>'\"]+|www\.[^\s<>'\"]+", re.IGNORECASE)
+UPI_PATTERN = re.compile(r"\b[a-zA-Z0-9._-]+@[a-zA-Z0-9.-]+\b")
+EMAIL_PATTERN = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
+PHONE_PATTERN = re.compile(r"(?:\+?\d[\d\s\-]{7,14}\d)")
+
+URGENCY_PATTERNS: List[Tuple[str, str, int]] = [
+    ("credential_or_otp_lure", r"\b(otp|one[\s-]?time[\s-]?password|pin|cvv|password|verify\s+account|kyc)\b", 28),
+    ("urgency_or_threat", r"\b(urgent|immediately|within\s+\d+\s*(?:hour|hr|minute|min)|suspended|blocked|freeze|legal\s+action|arrest)\b", 22),
+    ("payment_or_upi_lure", r"\b(refund|cashback|lottery|prize|claim\s+now|collect\s+request|upi|pay\s+now|fee)\b", 24),
+    ("impersonation_cue", r"\b(bank|rbi|customer\s+care|support|police|cyber\s+cell|income\s+tax|customs|parcel|courier)\b", 18),
+    ("shortened_or_suspicious_link", r"(?:bit\.ly|tinyurl\.com|t\.co|goo\.gl|ow\.ly|cutt\.ly|rb\.gy|is\.gd|ngrok|duckdns)", 20),
+]
+
+
+def _extract_candidates(text: str, sender: Optional[str]) -> List[Tuple[str, str]]:
+    combined = f"{sender or ''} {text}".strip()
+    candidates: List[Tuple[str, str]] = []
+    seen = set()
+
+    for match in URL_PATTERN.findall(combined):
+        raw = match.rstrip(".,);!?]")
+        try:
+            _, norm = normalize_identifier("url", raw)
+            key = ("url", norm)
+            if key not in seen:
+                seen.add(key)
+                candidates.append(("url", raw))
+        except NormalizationError:
+            continue
+
+    for match in EMAIL_PATTERN.findall(combined):
+        raw = match.strip()
+        try:
+            _, norm = normalize_identifier("email", raw)
+            key = ("email", norm)
+            if key not in seen:
+                seen.add(key)
+                candidates.append(("email", raw))
+        except NormalizationError:
+            continue
+
+    for match in UPI_PATTERN.findall(combined):
+        raw = match.strip()
+        # Skip addresses that already matched as standard emails
+        if any(raw.lower() == c[1].lower() for c in candidates if c[0] == "email"):
+            continue
+        try:
+            _, norm = normalize_identifier("upi", raw)
+            key = ("upi", norm)
+            if key not in seen:
+                seen.add(key)
+                candidates.append(("upi", raw))
+        except NormalizationError:
+            continue
+
+    for match in PHONE_PATTERN.findall(combined):
+        raw = match.strip()
+        digits_only = re.sub(r"\D", "", raw)
+        if len(digits_only) < 8 or len(digits_only) > 15:
+            continue
+        try:
+            _, norm = normalize_identifier("phone", raw)
+            key = ("phone", norm)
+            if key not in seen:
+                seen.add(key)
+                candidates.append(("phone", raw))
+        except NormalizationError:
+            continue
+
+    return candidates
+
+
+@router.post("/analyze-message", response_model=MessageScanResponse)
+def analyze_message(
+    payload: MessageScanRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """
+    Permission-gated SMS/Email/Message fraud risk analyzer.
+    Evaluates linguistic/structural threat signals and cross-checks extracted
+    entities against stored threat identities without persisting raw message bodies.
+    """
+    searchable_text = f"{payload.subject or ''} {payload.sender or ''} {payload.content}".lower()
+
+    signals_detected: List[str] = []
+    heuristic_score = 0
+
+    for label, pattern, weight in URGENCY_PATTERNS:
+        if re.search(pattern, searchable_text, re.IGNORECASE):
+            signals_detected.append(label)
+            heuristic_score += weight
+
+    extracted_entities: List[ExtractedEntityRisk] = []
+    max_entity_score = 0
+
+    for c_type, raw_val in _extract_candidates(payload.content, payload.sender):
+        try:
+            _, norm_val = normalize_identifier(c_type, raw_val)
+        except NormalizationError:
+            continue
+
+        identity = db.query(ContactIdentity).filter(
+            ContactIdentity.contact_type == c_type,
+            ContactIdentity.normalized_value == norm_val,
+        ).first()
+
+        if identity:
+            rep_data = calculate_identity_reputation(identity.id, db)
+            entity_score = int(rep_data["score"])
+            entity_level = str(rep_data["risk_level"])
+            entity_count = int(rep_data["report_count"])
+        else:
+            entity_score = 0
+            entity_level = "LOW"
+            entity_count = 0
+
+        max_entity_score = max(max_entity_score, entity_score)
+        extracted_entities.append(
+            ExtractedEntityRisk(
+                contact_type=c_type,  # type: ignore[arg-type]
+                raw_value=raw_val,
+                normalized_value=norm_val,
+                reputation_score=entity_score,
+                risk_level=entity_level,
+                report_count=entity_count,
+            )
+        )
+
+    final_score = min(100, max(heuristic_score, int(round(heuristic_score * 0.55 + max_entity_score * 0.65))))
+
+    if final_score >= 85:
+        risk_level = "CRITICAL"
+        recommended_action = "Block sender/link immediately, do not share OTP/UPI approval, and dispatch an incident report."
+    elif final_score >= 60:
+        risk_level = "HIGH"
+        recommended_action = "Treat message as high-risk; verify sender via an independent official channel before acting."
+    elif final_score >= 25:
+        risk_level = "MEDIUM"
+        recommended_action = "Proceed with caution; inspect links and verify request authenticity independently."
+    else:
+        risk_level = "LOW"
+        recommended_action = "No strong fraud indicators detected; keep standard vigilance."
+
+    if "credential_or_otp_lure" in signals_detected or "shortened_or_suspicious_link" in signals_detected:
+        suggested_category = "phishing"
+    elif "impersonation_cue" in signals_detected:
+        suggested_category = "impersonation"
+    elif "payment_or_upi_lure" in signals_detected or "urgency_or_threat" in signals_detected:
+        suggested_category = "fraud"
+    elif extracted_entities:
+        suggested_category = "spam"
+    else:
+        suggested_category = "other"
+
+    return MessageScanResponse(
+        channel=payload.channel,
+        risk_score=final_score,
+        risk_level=risk_level,
+        suggested_category=suggested_category,
+        signals_detected=signals_detected,
+        extracted_entities=extracted_entities,
+        recommended_action=recommended_action,
+        raw_content_stored=False,
+    )

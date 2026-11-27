@@ -1,10 +1,10 @@
-import os
+﻿import os
 import hmac
 import hashlib
 import jwt
 from uuid import UUID
 from datetime import datetime, timedelta, timezone
-from typing import List, Optional
+from typing import List
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import select
@@ -108,3 +108,5 @@ def require_role(allowed_roles: List[str]):
             )
         return current_user
     return role_checker
+
+require_admin = require_role(["admin"])

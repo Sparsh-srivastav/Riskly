@@ -1,11 +1,12 @@
-from datetime import datetime
+﻿from datetime import datetime
 from uuid import UUID
-from typing import Literal, Optional, Dict
+from typing import Literal, Optional, Dict, List
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from app.core.normalizer import normalize_identifier, NormalizationError
 
 ContactTypeEnum = Literal["phone", "email", "upi", "bank_account", "url"]
 ReportTypeEnum = Literal["fraud", "phishing", "spam", "impersonation", "harassment", "other"]
+MessageChannelEnum = Literal["sms", "email", "chat", "manual_paste"]
 
 class ReportCreate(BaseModel):
     contact_type: ContactTypeEnum
@@ -68,3 +69,38 @@ class IdentityReputationResponse(BaseModel):
     risk_level: str
     report_count: int
     breakdown: Dict[str, int]
+
+
+class MessageScanRequest(BaseModel):
+    channel: MessageChannelEnum = "sms"
+    sender: Optional[str] = Field(None, max_length=255)
+    subject: Optional[str] = Field(None, max_length=255)
+    content: str = Field(..., min_length=4, max_length=5000)
+    consent_granted: bool = Field(...)
+
+    @field_validator("consent_granted")
+    @classmethod
+    def require_explicit_consent(cls, v: bool) -> bool:
+        if not v:
+            raise ValueError("Explicit user permission (consent_granted=true) is required to scan messages.")
+        return v
+
+
+class ExtractedEntityRisk(BaseModel):
+    contact_type: ContactTypeEnum
+    raw_value: str
+    normalized_value: str
+    reputation_score: int
+    risk_level: str
+    report_count: int
+
+
+class MessageScanResponse(BaseModel):
+    channel: str
+    risk_score: int
+    risk_level: str
+    suggested_category: str
+    signals_detected: List[str]
+    extracted_entities: List[ExtractedEntityRisk]
+    recommended_action: str
+    raw_content_stored: bool = False

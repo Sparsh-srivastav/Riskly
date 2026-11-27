@@ -9,6 +9,7 @@ from app.core.security import (
     create_refresh_token,
     get_current_user,
     hash_password,
+    require_admin,
     verify_password,
     verify_token_payload,
 )
@@ -45,7 +46,7 @@ def register(
     user = User(
         email=data.email,
         password_hash=hash_password(data.password),
-        role=data.role or "analyst",
+        role="analyst",
     )
     db.add(user)
     db.commit()
@@ -123,3 +124,12 @@ def get_me(current_user: User = Depends(get_current_user)):
         role=current_user.role,
         created_at=current_user.created_at.isoformat(),
     )
+
+
+@router.get("/admin/status")
+def get_admin_status(admin_user: User = Depends(require_admin)):
+    return {
+        "admin_access": True,
+        "admin_email": admin_user.email,
+        "role": admin_user.role,
+    }

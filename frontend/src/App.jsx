@@ -34,7 +34,7 @@ const api = async (path, method = 'GET', body = null, token = null) => {
 const VECTOR_CONFIG = {
   fraud: { label: 'Fraud Scam', color: '#f43f5e', badge: 'bg-rose-500/10 text-rose-400 border-rose-500/20' },
   phishing: { label: 'Phishing', color: '#f59e0b', badge: 'bg-amber-500/10 text-amber-400 border-amber-500/20' },
-  impersonation: { label: 'Impersonation', color: '#a855f7', badge: 'bg-purple-500/10 text-purple-400 border-purple-500/20' },
+  impersonation: { label: 'Impersonation', color: '#60A5FA', badge: 'bg-blue-500/10 text-blue-400 border-blue-500/20' },
   harassment: { label: 'Harassment', color: '#38bdf8', badge: 'bg-sky-500/10 text-sky-400 border-sky-500/20' },
   spam: { label: 'Spam Call', color: '#ef4444', badge: 'bg-red-500/10 text-red-400 border-red-500/20' },
 };
@@ -44,6 +44,10 @@ export default function App() {
   const [currentUser, setCurrentUser] = useState(null);
   const [reports, setReports] = useState([]);
   const [wsStatus, setWsStatus] = useState('Connecting');
+  const [msgScan, setMsgScan] = useState({ channel: 'sms', sender: '', subject: '', content: '', consent_granted: true });
+  const [msgScanRes, setMsgScanRes] = useState(null);
+  const [msgScanErr, setMsgScanErr] = useState('');
+  const [msgScanLoading, setMsgScanLoading] = useState(false);
 
   const [metrics, setMetrics] = useState({
     total_reports: 0,
@@ -157,6 +161,50 @@ export default function App() {
     setCurrentUser(null);
   };
 
+  const handleAnalyzeMessage = async (e) => {
+    e.preventDefault();
+    setMsgScanErr('');
+    setMsgScanRes(null);
+    if (!msgScan.consent_granted) {
+      setMsgScanErr('Explicit permission (consent_granted) is required before scanning messages.');
+      return;
+    }
+    if (!msgScan.content.trim()) {
+      setMsgScanErr('Paste or enter a message/email body to analyze.');
+      return;
+    }
+    setMsgScanLoading(true);
+    try {
+      const headers = { 'Content-Type': 'application/json' };
+      if (token) headers['Authorization'] = `Bearer ${token}`;
+      const res = await fetch(`${API_BASE}/reports/analyze-message`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(msgScan),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setMsgScanErr(typeof data.detail === 'string' ? data.detail : 'Message scan failed');
+      } else {
+        setMsgScanRes(data);
+        if (data.extracted_entities && data.extracted_entities.length > 0) {
+          const topEnt = data.extracted_entities[0];
+          setRep(prev => ({
+            ...prev,
+            contact_type: topEnt.contact_type || prev.contact_type,
+            contact_value: topEnt.normalized_value || prev.contact_value,
+            report_type: ['fraud', 'phishing', 'spam', 'impersonation', 'harassment'].includes(data.suggested_category) ? data.suggested_category : prev.report_type,
+            description: msgScan.content.slice(0, 300),
+          }));
+        }
+      }
+    } catch {
+      setMsgScanErr('Network error while analyzing message.');
+    } finally {
+      setMsgScanLoading(false);
+    }
+  };
+
   const handleReport = async (e) => {
     e.preventDefault();
     const val = rep.contact_value.trim();
@@ -226,7 +274,7 @@ export default function App() {
   });
 
   return (
-    <div style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', background: '#08090e' }}>
+    <div style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', background: '#0B0E14' }}>
       
       {/* Top Navbar */}
       <header style={{ 
@@ -246,11 +294,11 @@ export default function App() {
             width: '32px',
             height: '32px',
             borderRadius: '8px',
-            background: 'linear-gradient(135deg, #4f46e5 0%, #3730a3 100%)',
+            background: '#2563EB',
+            border: '1px solid #3B82F6',
             display: 'flex',
             alignItems: 'center',
-            justifyContent: 'center',
-            boxShadow: '0 4px 12px rgba(79, 70, 229, 0.3)'
+            justifyContent: 'center'
           }}>
             <ShieldAlert style={{ width: '16px', height: '16px', color: '#fff' }} />
           </div>
@@ -260,9 +308,9 @@ export default function App() {
               <span style={{ 
                 fontSize: '10px', 
                 fontWeight: '600', 
-                background: 'rgba(99, 102, 241, 0.12)', 
-                color: '#818cf8', 
-                border: '1px solid rgba(99, 102, 241, 0.25)', 
+                background: 'rgba(37, 99, 235, 0.14)', 
+                color: '#60A5FA', 
+                border: '1px solid rgba(59, 130, 246, 0.35)', 
                 padding: '2px 6px', 
                 borderRadius: '4px' 
               }}>SOC TERMINAL</span>
@@ -343,7 +391,7 @@ export default function App() {
         }}>
           
           <div className="risk-card" style={{ padding: '12px 16px', display: 'flex', alignItems: 'center', gap: '14px' }}>
-            <div style={{ padding: '8px', background: 'rgba(99, 102, 241, 0.1)', borderRadius: '8px', color: '#818cf8' }}>
+            <div style={{ padding: '8px', background: 'rgba(37, 99, 235, 0.12)', border: '1px solid rgba(59, 130, 246, 0.25)', borderRadius: '8px', color: '#60A5FA' }}>
               <Database style={{ width: '18px', height: '18px' }} />
             </div>
             <div>
@@ -394,16 +442,7 @@ export default function App() {
       </section>
 
       {/* Main Command Dashboard */}
-      <main style={{ 
-        maxWidth: '1280px', 
-        width: '100%', 
-        margin: '0 auto', 
-        padding: '24px', 
-        display: 'grid', 
-        gridTemplateColumns: 'minmax(0, 1.4fr) minmax(0, 1fr)', 
-        gap: '20px', 
-        flex: 1 
-      }}>
+      <main className="soc-main-grid">
         
         {/* Column 1: Universal Scanner & Ingestion Stream */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
@@ -412,13 +451,13 @@ export default function App() {
           <div className="risk-card" style={{ padding: '18px' }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '14px' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <Search style={{ width: '15px', height: '15px', color: '#818cf8' }} />
+                <Search style={{ width: '15px', height: '15px', color: '#60A5FA' }} />
                 <span style={{ fontSize: '12px', fontWeight: '700', textTransform: 'uppercase', letterSpacing: '0.04em', color: '#e2e8f0' }}>Universal Threat Lookup</span>
               </div>
               <span className="font-mono" style={{ 
                 fontSize: '10px', 
                 background: 'rgba(99, 102, 241, 0.1)', 
-                color: '#818cf8', 
+                color: '#60A5FA', 
                 border: '1px solid rgba(99, 102, 241, 0.2)', 
                 padding: '3px 8px', 
                 borderRadius: '4px' 
@@ -453,7 +492,7 @@ export default function App() {
                 type="submit"
                 disabled={scanLoading}
                 style={{
-                  background: '#4f46e5',
+                  background: '#2563EB',
                   border: 'none',
                   color: '#ffffff',
                   fontSize: '12px',
@@ -494,7 +533,7 @@ export default function App() {
                   )}
                 </div>
 
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '8px' }}>
+                <div className="soc-dossier-grid">
                   <div style={{ background: '#131726', padding: '10px', borderRadius: '8px', border: '1px solid rgba(255, 255, 255, 0.04)' }}>
                     <span style={{ fontSize: '10px', color: '#64748b', display: 'block' }}>Risk Score</span>
                     <span className="font-mono" style={{ fontSize: '16px', fontWeight: '700', color: scanRes.score >= 50 ? '#fb7185' : '#34d399' }}>
@@ -511,7 +550,7 @@ export default function App() {
 
                   <div style={{ background: '#131726', padding: '10px', borderRadius: '8px', border: '1px solid rgba(255, 255, 255, 0.04)' }}>
                     <span style={{ fontSize: '10px', color: '#64748b', display: 'block' }}>Reports</span>
-                    <span className="font-mono" style={{ fontSize: '16px', fontWeight: '700', color: '#818cf8' }}>
+                    <span className="font-mono" style={{ fontSize: '16px', fontWeight: '700', color: '#60A5FA' }}>
                       {scanRes.report_count ?? 0}
                     </span>
                   </div>
@@ -528,8 +567,8 @@ export default function App() {
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', marginBottom: '8px', flexWrap: 'wrap' }}>
                     <span style={{ fontSize: '10px', fontWeight: '700', textTransform: 'uppercase', letterSpacing: '0.04em', color: '#94a3b8' }}>Entity Dossier History ({(scanRes.matches || []).length})</span>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                      <button type="button" disabled={!(scanRes.matches && scanRes.matches.length)} onClick={() => downloadCSV(scanRes.matches, 'riskly-dossier-' + String(scanRes.normalized_value || 'entity').replace(/[^a-zA-Z0-9_-]/g, '_') + '.csv')} style={{ fontSize: '10px', background: '#141827', color: (scanRes.matches && scanRes.matches.length) ? '#cbd5e1' : '#475569', border: '1px solid rgba(255,255,255,0.08)', padding: '2px 8px', borderRadius: '5px', cursor: (scanRes.matches && scanRes.matches.length) ? 'pointer' : 'not-allowed' }}>Export CSV</button>
-                      <button type="button" disabled={!(scanRes.matches && scanRes.matches.length)} onClick={() => downloadJSON(scanRes.matches, 'riskly-dossier-' + String(scanRes.normalized_value || 'entity').replace(/[^a-zA-Z0-9_-]/g, '_') + '.json')} style={{ fontSize: '10px', background: '#141827', color: (scanRes.matches && scanRes.matches.length) ? '#cbd5e1' : '#475569', border: '1px solid rgba(255,255,255,0.08)', padding: '2px 8px', borderRadius: '5px', cursor: (scanRes.matches && scanRes.matches.length) ? 'pointer' : 'not-allowed' }}>Export JSON</button>
+                      <button type="button" disabled={!(scanRes.matches && scanRes.matches.length)} onClick={() => downloadCSV(scanRes.matches, 'riskly-dossier-' + String(scanRes.normalized_value || 'entity').replace(/[^a-zA-Z0-9_-]/g, '_') + '.csv')} style={{ fontSize: '10px', background: '#10141D', color: (scanRes.matches && scanRes.matches.length) ? '#cbd5e1' : '#475569', border: '1px solid rgba(255,255,255,0.08)', padding: '2px 8px', borderRadius: '5px', cursor: (scanRes.matches && scanRes.matches.length) ? 'pointer' : 'not-allowed' }}>Export CSV</button>
+                      <button type="button" disabled={!(scanRes.matches && scanRes.matches.length)} onClick={() => downloadJSON(scanRes.matches, 'riskly-dossier-' + String(scanRes.normalized_value || 'entity').replace(/[^a-zA-Z0-9_-]/g, '_') + '.json')} style={{ fontSize: '10px', background: '#10141D', color: (scanRes.matches && scanRes.matches.length) ? '#cbd5e1' : '#475569', border: '1px solid rgba(255,255,255,0.08)', padding: '2px 8px', borderRadius: '5px', cursor: (scanRes.matches && scanRes.matches.length) ? 'pointer' : 'not-allowed' }}>Export JSON</button>
                     </div>
                   </div>
                   {(scanRes.matches && scanRes.matches.length > 0) ? (
@@ -537,7 +576,7 @@ export default function App() {
                       {scanRes.matches.map((m, i) => (
                         <div key={m.id || i} style={{ background: '#121522', border: '1px solid rgba(255,255,255,0.05)', borderRadius: '7px', padding: '8px 10px' }}>
                           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', marginBottom: '4px' }}>
-                            <span className="font-mono" style={{ fontSize: '10px', fontWeight: '700', textTransform: 'uppercase', color: '#818cf8' }}>{m.report_type || 'report'} ? {m.status || 'logged'}</span>
+                            <span className="font-mono" style={{ fontSize: '10px', fontWeight: '700', textTransform: 'uppercase', color: '#60A5FA' }}>{m.report_type || 'report'} ? {m.status || 'logged'}</span>
                             <span className="font-mono" style={{ fontSize: '10px', color: '#94a3b8' }}>Risk {m.ml_risk_score ?? 0}%</span>
                           </div>
                           {m.description && <p style={{ fontSize: '11px', color: '#cbd5e1', lineHeight: '1.35', margin: '0 0 4px 0' }}>{m.description}</p>}
@@ -566,15 +605,15 @@ export default function App() {
 
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', marginBottom: '12px', flexWrap: 'wrap' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                <button type="button" onClick={() => { if (streamPaused) { setReports(prev => [...bufferedReports, ...prev].slice(0, 50)); setBufferedReports([]); setStreamPaused(false); } else { setStreamPaused(true); } }} style={{ fontSize: '10px', background: streamPaused ? 'rgba(245, 158, 11, 0.15)' : '#141827', color: streamPaused ? '#fbbf24' : '#e2e8f0', border: streamPaused ? '1px solid rgba(245, 158, 11, 0.35)' : '1px solid rgba(255,255,255,0.08)', padding: '3px 9px', borderRadius: '5px', cursor: 'pointer', fontWeight: '600' }}>{streamPaused ? `Resume Stream${bufferedReports.length ? ` (+${bufferedReports.length})` : ''}` : 'Pause Stream'}</button>
-                <button type="button" onClick={() => { try { if (wsRef.current) wsRef.current.close(); } catch {} setWsStatus('Reconnecting'); }} style={{ fontSize: '10px', background: '#141827', color: '#94a3b8', border: '1px solid rgba(255,255,255,0.08)', padding: '3px 8px', borderRadius: '5px', cursor: 'pointer' }}>Reconnect WS</button>
+                <button type="button" onClick={() => { if (streamPaused) { setReports(prev => [...bufferedReports, ...prev].slice(0, 50)); setBufferedReports([]); setStreamPaused(false); } else { setStreamPaused(true); } }} style={{ fontSize: '10px', background: streamPaused ? 'rgba(245, 158, 11, 0.15)' : '#10141D', color: streamPaused ? '#fbbf24' : '#e2e8f0', border: streamPaused ? '1px solid rgba(245, 158, 11, 0.35)' : '1px solid rgba(255,255,255,0.08)', padding: '3px 9px', borderRadius: '5px', cursor: 'pointer', fontWeight: '600' }}>{streamPaused ? `Resume Stream${bufferedReports.length ? ` (+${bufferedReports.length})` : ''}` : 'Pause Stream'}</button>
+                <button type="button" onClick={() => { try { if (wsRef.current) wsRef.current.close(); } catch {} setWsStatus('Reconnecting'); }} style={{ fontSize: '10px', background: '#10141D', color: '#94a3b8', border: '1px solid rgba(255,255,255,0.08)', padding: '3px 8px', borderRadius: '5px', cursor: 'pointer' }}>Reconnect WS</button>
               </div>
               <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
                 <button
                   type="button"
                   disabled={!filteredReports.length}
                   onClick={() => downloadCSV(filteredReports, 'riskly-feed-' + String(feedFilter || 'all').toLowerCase() + '.csv')}
-                  style={{ fontSize: '10px', background: '#141827', color: filteredReports.length ? '#cbd5e1' : '#475569', border: '1px solid rgba(255,255,255,0.08)', padding: '3px 8px', borderRadius: '5px', cursor: filteredReports.length ? 'pointer' : 'not-allowed' }}
+                  style={{ fontSize: '10px', background: '#10141D', color: filteredReports.length ? '#cbd5e1' : '#475569', border: '1px solid rgba(255,255,255,0.08)', padding: '3px 8px', borderRadius: '5px', cursor: filteredReports.length ? 'pointer' : 'not-allowed' }}
                 >
                   Export CSV
                 </button>
@@ -582,7 +621,7 @@ export default function App() {
                   type="button"
                   disabled={!filteredReports.length}
                   onClick={() => downloadJSON(filteredReports, 'riskly-feed-' + String(feedFilter || 'all').toLowerCase() + '.json')}
-                  style={{ fontSize: '10px', background: '#141827', color: filteredReports.length ? '#cbd5e1' : '#475569', border: '1px solid rgba(255,255,255,0.08)', padding: '3px 8px', borderRadius: '5px', cursor: filteredReports.length ? 'pointer' : 'not-allowed' }}
+                  style={{ fontSize: '10px', background: '#10141D', color: filteredReports.length ? '#cbd5e1' : '#475569', border: '1px solid rgba(255,255,255,0.08)', padding: '3px 8px', borderRadius: '5px', cursor: filteredReports.length ? 'pointer' : 'not-allowed' }}
                 >
                   Export JSON
                 </button>
@@ -598,9 +637,9 @@ export default function App() {
                   style={{
                     fontSize: '11px',
                     fontWeight: feedFilter === filterKey ? '600' : '400',
-                    background: feedFilter === filterKey ? '#4f46e5' : '#141827',
+                    background: feedFilter === filterKey ? '#2563EB' : '#10141D',
                     border: '1px solid',
-                    borderColor: feedFilter === filterKey ? '#6366f1' : 'rgba(255, 255, 255, 0.06)',
+                    borderColor: feedFilter === filterKey ? '#3B82F6' : '#222938',
                     color: feedFilter === filterKey ? '#ffffff' : '#94a3b8',
                     padding: '3px 10px',
                     borderRadius: '6px',
@@ -686,7 +725,7 @@ export default function App() {
           <div className="risk-card" style={{ padding: '18px' }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '14px' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <BarChart3 style={{ width: '15px', height: '15px', color: '#818cf8' }} />
+                <BarChart3 style={{ width: '15px', height: '15px', color: '#60A5FA' }} />
                 <span style={{ fontSize: '12px', fontWeight: '700', textTransform: 'uppercase', letterSpacing: '0.04em', color: '#e2e8f0' }}>Threat Vectors</span>
               </div>
               <span className="font-mono" style={{ fontSize: '10px', color: '#64748b' }}>AGGREGATED</span>
@@ -696,7 +735,7 @@ export default function App() {
             <div style={{ 
               height: '8px', 
               width: '100%', 
-              background: '#141827', 
+              background: '#10141D', 
               borderRadius: '999px', 
               overflow: 'hidden', 
               display: 'flex', 
@@ -717,7 +756,7 @@ export default function App() {
             </div>
 
             {/* Breakdown List */}
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '8px' }}>
+            <div className="soc-two-col-grid">
               {Object.entries(VECTOR_CONFIG).map(([cat, conf]) => {
                 const count = metrics.categories?.[cat] || 0;
                 const pct = Math.round((count / totalCatReports) * 100);
@@ -736,6 +775,93 @@ export default function App() {
             </div>
           </div>
 
+          {/* Permission-Gated Mail & Message Fraud Scanner */}
+          <div className="risk-card" style={{ padding: '18px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '6px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <ShieldAlert style={{ width: '15px', height: '15px', color: '#60A5FA' }} />
+                <span style={{ fontSize: '12px', fontWeight: '700', textTransform: 'uppercase', letterSpacing: '0.04em', color: '#e2e8f0' }}>Mail & Message Fraud Guard</span>
+              </div>
+              <span className="font-mono" style={{ fontSize: '10px', color: '#94A3B8', background: '#10141D', border: '1px solid #222938', padding: '2px 7px', borderRadius: '4px' }}>PRIVACY-SAFE</span>
+            </div>
+            <p style={{ fontSize: '11px', color: '#64748b', marginBottom: '12px' }}>Scan SMS, email, or chat text with explicit user consent. Raw messages are not stored unless dispatched.</p>
+
+            <form onSubmit={handleAnalyzeMessage} style={{ display: 'flex', flexDirection: 'column', gap: '9px' }}>
+              <div className="soc-two-col-grid">
+                <div>
+                  <label style={{ fontSize: '10px', color: '#64748b', display: 'block', marginBottom: '4px', textTransform: 'uppercase' }}>Channel</label>
+                  <select
+                    value={msgScan.channel}
+                    onChange={(e) => setMsgScan(m => ({ ...m, channel: e.target.value }))}
+                    className="risk-input"
+                    style={{ width: '100%', fontSize: '11px', padding: '7px 10px' }}
+                  >
+                    <option value="sms">SMS / Mobile</option>
+                    <option value="email">Email / Mail</option>
+                    <option value="chat">Chat / Messaging</option>
+                    <option value="manual_paste">Manual Paste</option>
+                  </select>
+                </div>
+                <div>
+                  <label style={{ fontSize: '10px', color: '#64748b', display: 'block', marginBottom: '4px', textTransform: 'uppercase' }}>Sender (Optional)</label>
+                  <input
+                    type="text"
+                    value={msgScan.sender}
+                    onChange={(e) => setMsgScan(m => ({ ...m, sender: e.target.value }))}
+                    placeholder="+919876543210 or alerts@bank.in"
+                    className="risk-input font-mono"
+                    style={{ width: '100%', fontSize: '11px', padding: '7px 10px' }}
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label style={{ fontSize: '10px', color: '#64748b', display: 'block', marginBottom: '4px', textTransform: 'uppercase' }}>Message / Email Content</label>
+                <textarea
+                  value={msgScan.content}
+                  onChange={(e) => setMsgScan(m => ({ ...m, content: e.target.value }))}
+                  rows={2}
+                  placeholder="Paste suspicious SMS, UPI/KYC prompt, or phishing email body..."
+                  className="risk-input"
+                  style={{ width: '100%', fontSize: '11px', padding: '8px 10px', resize: 'none' }}
+                />
+              </div>
+
+              <label style={{ display: 'flex', alignItems: 'center', gap: '7px', fontSize: '11px', color: '#94A3B8', cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={msgScan.consent_granted}
+                  onChange={(e) => setMsgScan(m => ({ ...m, consent_granted: e.target.checked }))}
+                />
+                <span>I grant permission to analyze this message for fraud indicators</span>
+              </label>
+
+              <button
+                type="submit"
+                disabled={msgScanLoading}
+                className="btn-steel"
+                style={{ fontSize: '12px', fontWeight: '600', padding: '9px', borderRadius: '8px', cursor: 'pointer' }}
+              >
+                {msgScanLoading ? 'Scanning Signals...' : 'Scan Message Risk'}
+              </button>
+            </form>
+
+            {msgScanErr && <p style={{ fontSize: '11px', color: '#fb7185', marginTop: '8px' }}>{msgScanErr}</p>}
+
+            {msgScanRes && (
+              <div style={{ marginTop: '12px', paddingTop: '10px', borderTop: '1px solid #222938', fontSize: '11px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
+                  <span style={{ color: '#94A3B8' }}>Risk Score: <strong className="font-mono" style={{ color: '#F8FAFC' }}>{msgScanRes.risk_score}/100</strong></span>
+                  <span className="font-mono" style={{ color: msgScanRes.risk_score >= 60 ? '#fb7185' : '#60A5FA', fontWeight: '700' }}>{msgScanRes.risk_level}</span>
+                </div>
+                <p style={{ color: '#CBD5E1', marginBottom: '6px' }}>{msgScanRes.recommended_action}</p>
+                {msgScanRes.signals_detected?.length > 0 && (
+                  <p className="font-mono" style={{ fontSize: '10px', color: '#94A3B8' }}>Signals: {msgScanRes.signals_detected.join(', ')}</p>
+                )}
+              </div>
+            )}
+          </div>
+
           {/* Submit Fraud Incident */}
           <div className="risk-card" style={{ padding: '18px' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '4px' }}>
@@ -745,7 +871,7 @@ export default function App() {
             <p style={{ fontSize: '11px', color: '#64748b', marginBottom: '14px' }}>Inject verifiable threat data into intelligence stream.</p>
 
             <form onSubmit={handleReport} style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+              <div className="soc-two-col-grid">
                 <div>
                   <label style={{ fontSize: '10px', color: '#64748b', display: 'block', marginBottom: '4px', textTransform: 'uppercase' }}>Target Medium</label>
                   <select
@@ -803,8 +929,8 @@ export default function App() {
                 type="submit"
                 disabled={loading}
                 style={{
-                  background: 'linear-gradient(135deg, #4f46e5 0%, #4338ca 100%)',
-                  border: 'none',
+                  background: '#2563EB',
+                  border: '1px solid #3B82F6',
                   color: '#ffffff',
                   fontSize: '12px',
                   fontWeight: '600',
@@ -836,7 +962,7 @@ export default function App() {
           {/* Analyst Authentication */}
           <div className="risk-card" style={{ padding: '16px' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '10px' }}>
-              <KeyRound style={{ width: '14px', height: '14px', color: '#818cf8' }} />
+              <KeyRound style={{ width: '14px', height: '14px', color: '#60A5FA' }} />
               <span style={{ fontSize: '11px', fontWeight: '700', textTransform: 'uppercase', letterSpacing: '0.04em', color: '#cbd5e1' }}>Operator Credentials</span>
             </div>
 
@@ -901,6 +1027,10 @@ export default function App() {
     </div>
   );
 }
+
+
+
+
 
 
 
