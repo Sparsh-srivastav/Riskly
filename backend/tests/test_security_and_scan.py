@@ -145,3 +145,11 @@ def test_api_admin_status_forbidden_and_message_scan_endpoint(tmp_path):
     finally:
         app.dependency_overrides.clear()
         engine.dispose()
+
+
+def test_health_and_websocket_feed_handshake():
+    client = TestClient(app)
+    health_resp = client.get("/health")
+    assert health_resp.status_code == 200
+    with client.websocket_connect("/ws/feed"):
+        pass
