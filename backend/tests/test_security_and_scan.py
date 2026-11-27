@@ -201,3 +201,62 @@ def test_create_report_broadcasts_over_ws_feed(tmp_path):
     finally:
         app.dependency_overrides.clear()
         engine.dispose()
+
+
+def test_triage_mutation_broadcasts_and_validates_uuid(tmp_path):
+    db_file = tmp_path / "test_triage_ws.db"
+    engine = create_engine(f"sqlite:///{db_file}", connect_args={"check_same_thread": False})
+    TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+    Base.metadata.create_all(bind=engine)
+
+    analyst_user = SimpleNamespace(
+        id=uuid4(),
+        email="analyst@riskly.example",
+        role="analyst",
+        created_at=datetime.now(timezone.utc),
+    )
+
+    def override_get_db():
+        db = TestingSessionLocal()
+        try:
+            yield db
+        finally:
+            db.close()
+
+    def override_current_user():
+        return analyst_user
+
+    app.dependency_overrides[get_db] = override_get_db
+    app.dependency_overrides[get_current_user] = override_current_user
+    try:
+        client = TestClient(app)
+        bad_resp = client.patch("/reports/not-a-valid-uuid/triage", json={"status": "escalated"})
+        assert bad_resp.status_code == 400
+
+        with client.websocket_connect("/ws/feed") as ws:
+            create_resp = client.post(
+                "/reports",
+                json={
+                    "contact_type": "upi",
+                    "contact_value": "triage-target@okaxis",
+                    "report_type": "phishing",
+                    "description": "KYC phishing attempt",
+                    "evidence": "SMS link",
+                },
+            )
+            assert create_resp.status_code == 201
+            report_id = create_resp.json()["id"]
+            _ = ws.receive_json()
+
+            triage_resp = client.patch(
+                f"/reports/{report_id}/triage",
+                json={"status": "escalated", "ml_risk_score": 92},
+            )
+            assert triage_resp.status_code == 200
+            mutation_event = ws.receive_json()
+            assert mutation_event["event_type"] == "triage_mutation"
+            assert mutation_event["id"] == report_id
+            assert mutation_event["ml_risk_score"] == 92
+    finally:
+        app.dependency_overrides.clear()
+        engine.dispose()
