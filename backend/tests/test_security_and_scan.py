@@ -28,14 +28,14 @@ class DummyDB:
 
 
 def test_register_request_does_not_accept_role_escalation():
-    req = RegisterRequest(email="analyst@riskly.local", password="StrongPassword123", role="admin")
+    req = RegisterRequest(email="analyst@riskly.example", password="StrongPassword123", role="admin")
     assert not hasattr(req, "role")
 
 
 def test_require_admin_blocks_non_admin_user():
     analyst_user = SimpleNamespace(
         id=uuid4(),
-        email="analyst@riskly.local",
+        email="analyst@riskly.example",
         role="analyst",
         created_at=datetime.now(timezone.utc),
     )
@@ -56,7 +56,7 @@ def test_message_scan_requires_explicit_consent():
 def test_analyze_message_flags_phishing_without_storing_raw_body():
     user = SimpleNamespace(
         id=uuid4(),
-        email="analyst@riskly.local",
+        email="analyst@riskly.example",
         role="analyst",
         created_at=datetime.now(timezone.utc),
     )
@@ -72,3 +72,4 @@ def test_analyze_message_flags_phishing_without_storing_raw_body():
     assert res.risk_level in {"HIGH", "CRITICAL"}
     assert "credential_or_otp_lure" in res.signals_detected
     assert res.raw_content_stored is False
+
