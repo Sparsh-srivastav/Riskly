@@ -30,12 +30,10 @@ jobs:
           pip install -r requirements.txt pytest httpx
 
       - name: Verify OpenAPI routes
-        run: |
-          python -c "from app.main import app; paths = app.openapi().get('paths', {}); assert '/auth/admin/status' in paths; assert '/reports/analyze-message' in paths; print('Verified routes:', sorted(paths.keys()))"
+        run: python -c "from app.main import app; paths = app.openapi().get('paths', {}); assert '/auth/admin/status' in paths; assert '/reports/analyze-message' in paths; print('Verified routes:', sorted(paths.keys()))"
 
       - name: Run unit and schema tests
-        run: |
-          pytest -v
+        run: pytest -v
 
   frontend:
     runs-on: ubuntu-latest
@@ -63,19 +61,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Check for hardcoded secret patterns
-        run: |
-          python -c "
-import pathlib, re
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
 
-pattern = re.compile(r'(sk-[a-zA-Z0-9]{15,}|AIza[0-9A-Za-z\-_]{30,}|ghp_[0-9A-Za-z]{20,})', re.IGNORECASE)
-hits = []
-for folder in ('backend/app', 'frontend/src'):
-    for p in pathlib.Path(folder).rglob('*'):
-        if p.is_file() and '__pycache__' not in p.parts:
-            text = p.read_text(encoding='utf-8', errors='ignore')
-            if pattern.search(text):
-                hits.append(str(p))
-assert not hits, f'Potential secret pattern found in: {hits}'
-print('Secret hygiene check passed.')
-"
+      - name: Check for hardcoded secret patterns
+        run: python scripts/check_hygiene.py
