@@ -41,4 +41,14 @@ assert.deepEqual(applyTriageMutationToRows(initialRows, null), initialRows);
 assert.deepEqual(applyTriageMutationToRows([], { event_type: 'triage_mutation', id: 'r-1', ml_risk_score: 90 }), []);
 assert.equal(applyTriageMutationToRows(null, { event_type: 'triage_mutation', id: 'r-1', ml_risk_score: 90 }), null);
 
+const nonCriticalPatch = applyTriageMutationToRows(initialRows, {
+  event_type: 'triage_mutation',
+  id: 'r-2',
+  urgency_level: 'low',
+  ml_risk_score: 22,
+});
+assert.equal(nonCriticalPatch[1].urgency_level, 'low');
+assert.equal(nonCriticalPatch[1].ml_risk_score, 22);
+assert.equal(nonCriticalPatch[1].status, initialRows[1].status);
+
 console.log('triageStream tests passed');
