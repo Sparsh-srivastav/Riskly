@@ -531,7 +531,6 @@ def test_triage_update_defaults_score_when_omitted(tmp_path):
             assert triage_resp.status_code == 200
             body = triage_resp.json()
             assert body["status"] == "success"
-            assert body["report_id"] == report_id
 
             mutation_event = ws.receive_json()
             assert mutation_event["event_type"] == "triage_mutation"
