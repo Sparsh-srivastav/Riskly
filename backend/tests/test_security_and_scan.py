@@ -481,6 +481,7 @@ def test_analyze_message_amplifies_score_from_prior_entity_reports(tmp_path):
         app.dependency_overrides.clear()
         engine.dispose()
 
+
 def test_triage_update_defaults_score_when_omitted(tmp_path):
     db_file = tmp_path / "test_triage_default_score.db"
     engine = create_engine(f"sqlite:///{db_file}", connect_args={"check_same_thread": False})
@@ -508,27 +509,34 @@ def test_triage_update_defaults_score_when_omitted(tmp_path):
     app.dependency_overrides[get_current_user] = override_current_user
     try:
         client = TestClient(app)
-        create_resp = client.post(
-            "/reports",
-            json={
-                "contact_type": "upi",
-                "contact_value": "default-score@okaxis",
-                "report_type": "fraud",
-                "description": "Suspicious collect link",
-                "evidence": "SMS screenshot",
-            },
-        )
-        assert create_resp.status_code == 201
-        report_id = create_resp.json()["id"]
+        with client.websocket_connect("/ws/feed") as ws:
+            create_resp = client.post(
+                "/reports",
+                json={
+                    "contact_type": "upi",
+                    "contact_value": "default-score@okaxis",
+                    "report_type": "fraud",
+                    "description": "Suspicious collect link",
+                    "evidence": "SMS screenshot",
+                },
+            )
+            assert create_resp.status_code == 201
+            report_id = create_resp.json()["id"]
+            _ = ws.receive_json()
 
-        triage_resp = client.patch(
-            f"/reports/{report_id}/triage",
-            json={"status": "resolved"},
-        )
-        assert triage_resp.status_code == 200
-        body = triage_resp.json()
-        assert body["status"] == "resolved"
-        assert body["ml_risk_score"] == 85
+            triage_resp = client.patch(
+                f"/reports/{report_id}/triage",
+                json={"status": "resolved"},
+            )
+            assert triage_resp.status_code == 200
+            body = triage_resp.json()
+            assert body["status"] == "success"
+            assert body["report_id"] == report_id
+
+            mutation_event = ws.receive_json()
+            assert mutation_event["event_type"] == "triage_mutation"
+            assert mutation_event["id"] == report_id
+            assert mutation_event["ml_risk_score"] == 85
     finally:
         app.dependency_overrides.clear()
         engine.dispose()
