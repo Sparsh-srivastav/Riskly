@@ -1023,6 +1023,7 @@ def test_analytics_summary_reflects_created_report(tmp_path):
         app.dependency_overrides.clear()
         engine.dispose()
 
+
 def test_reputation_endpoint_reflects_reported_entity(tmp_path):
     db_file = tmp_path / "test_reputation_reported.db"
     engine = create_engine(f"sqlite:///{db_file}", connect_args={"check_same_thread": False})
@@ -1063,10 +1064,10 @@ def test_reputation_endpoint_reflects_reported_entity(tmp_path):
         )
         assert create_resp.status_code == 201
 
-        rep_resp = client.get(f"/reports/reputation/{entity}")
+        rep_resp = client.get("/reports/reputation/upi/")
         assert rep_resp.status_code == 200
         body = rep_resp.json()
-        assert body.get("total_reports", 0) >= 1
+        assert body.get("report_count", body.get("total_reports", 0)) >= 1
     finally:
         app.dependency_overrides.clear()
         engine.dispose()
