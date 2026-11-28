@@ -51,4 +51,12 @@ assert.equal(nonCriticalPatch[1].urgency_level, 'low');
 assert.equal(nonCriticalPatch[1].ml_risk_score, 22);
 assert.equal(nonCriticalPatch[1].status, initialRows[1].status);
 
+const partialPatch = applyTriageMutationToRows(initialRows, {
+  event_type: 'triage_mutation',
+  id: 'r-1',
+});
+assert.equal(partialPatch[0].urgency_level, initialRows[0].urgency_level);
+assert.equal(partialPatch[0].ml_risk_score, initialRows[0].ml_risk_score);
+assert.equal(partialPatch[0].status, initialRows[0].status);
+
 console.log('triageStream tests passed');
