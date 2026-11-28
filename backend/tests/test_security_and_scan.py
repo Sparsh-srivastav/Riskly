@@ -1331,3 +1331,51 @@ def test_auth_duplicate_registration_409_and_bad_login_401(tmp_path):
     finally:
         app.dependency_overrides.clear()
         engine.dispose()
+
+def test_auth_refresh_token_valid_and_rejects_access_or_invalid_token(tmp_path):
+    db_file = tmp_path / "test_auth_refresh.db"
+    engine = create_engine(f"sqlite:///{db_file}", connect_args={"check_same_thread": False})
+    TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+    Base.metadata.create_all(bind=engine)
+
+    def override_get_db():
+        db = TestingSessionLocal()
+        try:
+            yield db
+        finally:
+            db.close()
+
+    app.dependency_overrides[get_db] = override_get_db
+    try:
+        client = TestClient(app)
+        creds = {"email": "refresh-user@riskly.example", "password": "StrongPassword123!"}
+        reg_resp = client.post("/auth/register", json=creds)
+        assert reg_resp.status_code == 201
+
+        login_resp = client.post("/auth/login", json=creds)
+        assert login_resp.status_code == 200
+        tokens = login_resp.json()
+
+        bad_access_refresh = client.post(
+            "/auth/refresh",
+            json={"refresh_token": tokens["access_token"]},
+        )
+        assert bad_access_refresh.status_code == 401
+
+        bad_garbage_refresh = client.post(
+            "/auth/refresh",
+            json={"refresh_token": "not-a-valid-jwt"},
+        )
+        assert bad_garbage_refresh.status_code == 401
+
+        ok_refresh = client.post(
+            "/auth/refresh",
+            json={"refresh_token": tokens["refresh_token"]},
+        )
+        assert ok_refresh.status_code == 200
+        refreshed = ok_refresh.json()
+        assert refreshed["access_token"]
+        assert refreshed["refresh_token"]
+    finally:
+        app.dependency_overrides.clear()
+        engine.dispose()
