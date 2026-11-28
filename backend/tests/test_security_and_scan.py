@@ -1229,3 +1229,105 @@ def test_list_reports_preserves_multiple_entries(tmp_path):
     finally:
         app.dependency_overrides.clear()
         engine.dispose()
+
+def test_export_dossier_404_when_missing_and_200_with_incident_history(tmp_path):
+    db_file = tmp_path / "test_export_dossier.db"
+    engine = create_engine(f"sqlite:///{db_file}", connect_args={"check_same_thread": False})
+    TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+    Base.metadata.create_all(bind=engine)
+
+    analyst_user = SimpleNamespace(
+        id=uuid4(),
+        email="auditor@riskly.example",
+        role="analyst",
+        created_at=datetime.now(timezone.utc),
+    )
+
+    def override_get_db():
+        db = TestingSessionLocal()
+        try:
+            yield db
+        finally:
+            db.close()
+
+    def override_current_user():
+        return analyst_user
+
+    app.dependency_overrides[get_db] = override_get_db
+    app.dependency_overrides[get_current_user] = override_current_user
+    try:
+        client = TestClient(app)
+        missing_resp = client.get(
+            "/contacts/export-dossier",
+            params={"contact_type": "upi", "contact_value": "unknown@okaxis"},
+        )
+        assert missing_resp.status_code == 404
+
+        create_resp = client.post(
+            "/reports",
+            json={
+                "contact_type": "upi",
+                "contact_value": "dossier-target@okaxis",
+                "report_type": "fraud",
+                "description": "Fake payment link",
+                "evidence": "UTR 998877",
+            },
+        )
+        assert create_resp.status_code == 201
+
+        dossier_resp = client.get(
+            "/contacts/export-dossier",
+            params={"contact_type": "UPI", "contact_value": "dossier-target@okaxis"},
+        )
+        assert dossier_resp.status_code == 200
+        body = dossier_resp.json()
+        assert body["dossier_meta"]["auditor_email"] == "auditor@riskly.example"
+        assert body["target_entity"]["contact_type"] == "upi"
+        assert body["target_entity"]["normalized_value"] == "dossier-target@okaxis"
+        assert body["threat_assessment"]["total_incidents"] >= 1
+        assert len(body["incident_history"]) >= 1
+        assert body["incident_history"][0]["evidence"] == "UTR 998877"
+    finally:
+        app.dependency_overrides.clear()
+        engine.dispose()
+
+
+def test_auth_duplicate_registration_409_and_bad_login_401(tmp_path):
+    db_file = tmp_path / "test_auth_flows.db"
+    engine = create_engine(f"sqlite:///{db_file}", connect_args={"check_same_thread": False})
+    TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+    Base.metadata.create_all(bind=engine)
+
+    def override_get_db():
+        db = TestingSessionLocal()
+        try:
+            yield db
+        finally:
+            db.close()
+
+    app.dependency_overrides[get_db] = override_get_db
+    try:
+        client = TestClient(app)
+        payload = {"email": "analyst-flow@riskly.example", "password": "StrongPassword123!"}
+        first_reg = client.post("/auth/register", json=payload)
+        assert first_reg.status_code == 201
+        assert first_reg.json()["role"] == "analyst"
+
+        dup_reg = client.post("/auth/register", json=payload)
+        assert dup_reg.status_code == 409
+
+        bad_login = client.post(
+            "/auth/login",
+            json={"email": "analyst-flow@riskly.example", "password": "WrongPassword!"},
+        )
+        assert bad_login.status_code == 401
+
+        good_login = client.post("/auth/login", json=payload)
+        assert good_login.status_code == 200
+        token = good_login.json()["access_token"]
+        me_resp = client.get("/auth/me", headers={"Authorization": f"Bearer {token}"})
+        assert me_resp.status_code == 200
+        assert me_resp.json()["email"] == "analyst-flow@riskly.example"
+    finally:
+        app.dependency_overrides.clear()
+        engine.dispose()
