@@ -971,3 +971,54 @@ def test_triage_update_clamps_or_records_score(tmp_path):
     finally:
         app.dependency_overrides.clear()
         engine.dispose()
+
+def test_analytics_summary_reflects_created_report(tmp_path):
+    db_file = tmp_path / "test_analytics_created.db"
+    engine = create_engine(f"sqlite:///{db_file}", connect_args={"check_same_thread": False})
+    TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+    Base.metadata.create_all(bind=engine)
+
+    analyst_user = SimpleNamespace(
+        id=uuid4(),
+        email="analyst@riskly.example",
+        role="analyst",
+        created_at=datetime.now(timezone.utc),
+    )
+
+    def override_get_db():
+        db = TestingSessionLocal()
+        try:
+            yield db
+        finally:
+            db.close()
+
+    def override_current_user():
+        return analyst_user
+
+    app.dependency_overrides[get_db] = override_get_db
+    app.dependency_overrides[get_current_user] = override_current_user
+    try:
+        client = TestClient(app)
+        before_resp = client.get("/analytics/summary")
+        assert before_resp.status_code == 200
+        before_total = before_resp.json().get("total_reports", 0)
+
+        create_resp = client.post(
+            "/reports",
+            json={
+                "contact_type": "upi",
+                "contact_value": "analytics-check@okaxis",
+                "report_type": "fraud",
+                "description": "Reported fraud handle",
+                "evidence": "Screenshot",
+            },
+        )
+        assert create_resp.status_code == 201
+
+        after_resp = client.get("/analytics/summary")
+        assert after_resp.status_code == 200
+        after_total = after_resp.json().get("total_reports", 0)
+        assert after_total >= before_total + 1
+    finally:
+        app.dependency_overrides.clear()
+        engine.dispose()
