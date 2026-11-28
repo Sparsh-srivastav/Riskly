@@ -779,10 +779,11 @@ def test_message_scan_rejects_false_consent(tmp_path):
     try:
         client = TestClient(app)
         resp = client.post(
-            "/api/scan/message",
+            "/reports/analyze-message",
             json={
-                "message_text": "Pay urgent fee to scammer@okaxis now",
-                "consent": False,
+                "channel": "sms",
+                "content": "Pay urgent fee to scammer@okaxis now",
+                "consent_granted": False,
             },
         )
         assert resp.status_code in (400, 422)
