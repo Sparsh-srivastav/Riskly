@@ -1064,10 +1064,13 @@ def test_reputation_endpoint_reflects_reported_entity(tmp_path):
         )
         assert create_resp.status_code == 201
 
-        rep_resp = client.get("/reports/reputation/upi/")
+        rep_resp = client.get(
+            "/reports/reputation",
+            params={"contact_type": "upi", "contact_value": entity},
+        )
         assert rep_resp.status_code == 200
         body = rep_resp.json()
-        assert body.get("report_count", body.get("total_reports", 0)) >= 1
+        assert body.get("report_count", 0) >= 1
     finally:
         app.dependency_overrides.clear()
         engine.dispose()
