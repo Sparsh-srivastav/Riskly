@@ -1022,3 +1022,51 @@ def test_analytics_summary_reflects_created_report(tmp_path):
     finally:
         app.dependency_overrides.clear()
         engine.dispose()
+
+def test_reputation_endpoint_reflects_reported_entity(tmp_path):
+    db_file = tmp_path / "test_reputation_reported.db"
+    engine = create_engine(f"sqlite:///{db_file}", connect_args={"check_same_thread": False})
+    TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+    Base.metadata.create_all(bind=engine)
+
+    analyst_user = SimpleNamespace(
+        id=uuid4(),
+        email="analyst@riskly.example",
+        role="analyst",
+        created_at=datetime.now(timezone.utc),
+    )
+
+    def override_get_db():
+        db = TestingSessionLocal()
+        try:
+            yield db
+        finally:
+            db.close()
+
+    def override_current_user():
+        return analyst_user
+
+    app.dependency_overrides[get_db] = override_get_db
+    app.dependency_overrides[get_current_user] = override_current_user
+    try:
+        client = TestClient(app)
+        entity = "flagged-handle@okaxis"
+        create_resp = client.post(
+            "/reports",
+            json={
+                "contact_type": "upi",
+                "contact_value": entity,
+                "report_type": "fraud",
+                "description": "Fake refund request",
+                "evidence": "Chat log",
+            },
+        )
+        assert create_resp.status_code == 201
+
+        rep_resp = client.get(f"/reports/reputation/{entity}")
+        assert rep_resp.status_code == 200
+        body = rep_resp.json()
+        assert body.get("total_reports", 0) >= 1
+    finally:
+        app.dependency_overrides.clear()
+        engine.dispose()
