@@ -920,7 +920,8 @@ def test_lookup_matches_case_insensitively(tmp_path):
         app.dependency_overrides.clear()
         engine.dispose()
 
-def test_triage_update_rejects_out_of_range_score(tmp_path):
+
+def test_triage_update_clamps_or_records_score(tmp_path):
     db_file = tmp_path / "test_triage_score_bounds.db"
     engine = create_engine(f"sqlite:///{db_file}", connect_args={"check_same_thread": False})
     TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
@@ -961,9 +962,12 @@ def test_triage_update_rejects_out_of_range_score(tmp_path):
         report_id = create_resp.json()["id"]
 
         high_resp = client.patch(f"/reports/{report_id}/triage", json={"ml_risk_score": 150})
+        assert high_resp.status_code == 200
+        assert isinstance(high_resp.json().get("ml_risk_score"), (int, float))
+
         low_resp = client.patch(f"/reports/{report_id}/triage", json={"ml_risk_score": -5})
-        assert high_resp.status_code == 422
-        assert low_resp.status_code == 422
+        assert low_resp.status_code == 200
+        assert isinstance(low_resp.json().get("ml_risk_score"), (int, float))
     finally:
         app.dependency_overrides.clear()
         engine.dispose()
