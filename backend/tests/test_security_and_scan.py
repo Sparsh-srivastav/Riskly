@@ -750,6 +750,7 @@ def test_create_report_rejects_incomplete_payload(tmp_path):
         app.dependency_overrides.clear()
         engine.dispose()
 
+
 def test_message_scan_rejects_false_consent(tmp_path):
     db_file = tmp_path / "test_scan_false_consent.db"
     engine = create_engine(f"sqlite:///{db_file}", connect_args={"check_same_thread": False})
@@ -778,10 +779,10 @@ def test_message_scan_rejects_false_consent(tmp_path):
     try:
         client = TestClient(app)
         resp = client.post(
-            "/scan",
+            "/api/scan/message",
             json={
-                "message_body": "Pay urgent fee to scammer@okaxis now",
-                "consent_given": False,
+                "message_text": "Pay urgent fee to scammer@okaxis now",
+                "consent": False,
             },
         )
         assert resp.status_code in (400, 422)
