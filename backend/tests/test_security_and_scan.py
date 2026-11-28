@@ -1180,3 +1180,53 @@ def test_triage_non_escalated_status_sets_low_urgency(tmp_path):
     finally:
         app.dependency_overrides.clear()
         engine.dispose()
+
+def test_list_reports_preserves_multiple_entries(tmp_path):
+    db_file = tmp_path / "test_list_reports_multi.db"
+    engine = create_engine(f"sqlite:///{db_file}", connect_args={"check_same_thread": False})
+    TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+    Base.metadata.create_all(bind=engine)
+
+    analyst_user = SimpleNamespace(
+        id=uuid4(),
+        email="analyst@riskly.example",
+        role="analyst",
+        created_at=datetime.now(timezone.utc),
+    )
+
+    def override_get_db():
+        db = TestingSessionLocal()
+        try:
+            yield db
+        finally:
+            db.close()
+
+    def override_current_user():
+        return analyst_user
+
+    app.dependency_overrides[get_db] = override_get_db
+    app.dependency_overrides[get_current_user] = override_current_user
+    try:
+        client = TestClient(app)
+        for idx in range(2):
+            resp = client.post(
+                "/reports",
+                json={
+                    "contact_type": "email",
+                    "contact_value": f"batch-{idx}@example.com",
+                    "report_type": "phishing",
+                    "description": f"Batch report #{idx}",
+                    "evidence": f"Evidence #{idx}",
+                },
+            )
+            assert resp.status_code == 201
+
+        list_resp = client.get("/reports")
+        assert list_resp.status_code == 200
+        items = list_resp.json()
+        values = {item.get("contact_value") for item in items}
+        assert "batch-0@example.com" in values
+        assert "batch-1@example.com" in values
+    finally:
+        app.dependency_overrides.clear()
+        engine.dispose()
