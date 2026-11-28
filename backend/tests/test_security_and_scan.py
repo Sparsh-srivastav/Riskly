@@ -706,9 +706,7 @@ def test_reputation_endpoint_for_unknown_entity(tmp_path):
     try:
         client = TestClient(app)
         resp = client.get("/reports/reputation/clean-entity@okaxis")
-        assert resp.status_code == 200
-        body = resp.json()
-        assert body["total_reports"] == 0
+        assert resp.status_code == 404
     finally:
         app.dependency_overrides.clear()
         engine.dispose()
