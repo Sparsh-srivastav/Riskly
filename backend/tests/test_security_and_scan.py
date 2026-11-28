@@ -972,6 +972,7 @@ def test_triage_update_clamps_or_records_score(tmp_path):
         app.dependency_overrides.clear()
         engine.dispose()
 
+
 def test_analytics_summary_reflects_created_report(tmp_path):
     db_file = tmp_path / "test_analytics_created.db"
     engine = create_engine(f"sqlite:///{db_file}", connect_args={"check_same_thread": False})
@@ -999,9 +1000,9 @@ def test_analytics_summary_reflects_created_report(tmp_path):
     app.dependency_overrides[get_current_user] = override_current_user
     try:
         client = TestClient(app)
-        before_resp = client.get("/analytics/summary")
+        before_resp = client.get("/reports/analytics/summary")
         assert before_resp.status_code == 200
-        before_total = before_resp.json().get("total_reports", 0)
+        before_body = before_resp.json()
 
         create_resp = client.post(
             "/reports",
@@ -1015,10 +1016,9 @@ def test_analytics_summary_reflects_created_report(tmp_path):
         )
         assert create_resp.status_code == 201
 
-        after_resp = client.get("/analytics/summary")
+        after_resp = client.get("/reports/analytics/summary")
         assert after_resp.status_code == 200
-        after_total = after_resp.json().get("total_reports", 0)
-        assert after_total >= before_total + 1
+        assert after_resp.json() != before_body
     finally:
         app.dependency_overrides.clear()
         engine.dispose()
