@@ -1,9 +1,9 @@
-﻿import assert from 'node:assert/strict';
+import assert from 'node:assert/strict';
 import { applyTriageMutationToRows } from './triageStream.js';
 
 const initialRows = [
-  { id: 'r-1', contact_value: 'scam@okaxis', urgency_level: 'medium', ml_risk_score: 55, status: 'open' },
-  { id: 'r-2', contact_value: 'phish@okicici', urgency_level: 'low', ml_risk_score: 30, status: 'open' },
+  { id: 'r-1', contact_value: 'scam@okaxis', report_type: 'fraud', urgency_level: 'medium', ml_risk_score: 55, status: 'open' },
+  { id: 'r-2', contact_value: 'phish@okicici', report_type: 'phishing', urgency_level: 'low', ml_risk_score: 30, status: 'open' },
 ];
 
 const patched = applyTriageMutationToRows(initialRows, {
@@ -14,6 +14,9 @@ const patched = applyTriageMutationToRows(initialRows, {
 });
 
 assert.equal(patched.length, 2);
+assert.equal(patched[0].id, 'r-1');
+assert.equal(patched[0].contact_value, 'scam@okaxis');
+assert.equal(patched[0].report_type, 'fraud');
 assert.equal(patched[0].urgency_level, 'critical');
 assert.equal(patched[0].ml_risk_score, 94);
 assert.equal(patched[0].status, 'escalated');
