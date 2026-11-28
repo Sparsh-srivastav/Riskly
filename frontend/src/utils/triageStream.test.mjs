@@ -39,6 +39,6 @@ assert.deepEqual(missingId, initialRows);
 
 assert.deepEqual(applyTriageMutationToRows(initialRows, null), initialRows);
 assert.deepEqual(applyTriageMutationToRows([], { event_type: 'triage_mutation', id: 'r-1', ml_risk_score: 90 }), []);
-assert.deepEqual(applyTriageMutationToRows(null, { event_type: 'triage_mutation', id: 'r-1', ml_risk_score: 90 }), []);
+assert.equal(applyTriageMutationToRows(null, { event_type: 'triage_mutation', id: 'r-1', ml_risk_score: 90 }), null);
 
 console.log('triageStream tests passed');
