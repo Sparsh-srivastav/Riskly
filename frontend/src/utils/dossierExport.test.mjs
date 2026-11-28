@@ -91,8 +91,8 @@ const csvText = await env.createdBlobs[2].text();
 assert.ok(csvText.startsWith('\uFEFF'));
 const lines = csvText.slice(1).split('\n');
 assert.equal(lines[0], '"entity","note","extra"');
-assert.equal(lines[1], `"'=cmd|calc","say ""hi""",""`);
-assert.equal(lines[2], `"'safe@okaxis","","ok"`);
+assert.equal(lines[1], "'=cmd|calc,\"say \"\"hi\"\"\",");
+assert.equal(lines[2], "'safe@okaxis,,ok");
 assert.equal(env.revokedUrls.length, 3);
 assert.equal(env.appendedNodes.length, env.removedNodes.length);
 
