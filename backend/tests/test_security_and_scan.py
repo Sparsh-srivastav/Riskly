@@ -791,6 +791,7 @@ def test_message_scan_rejects_false_consent(tmp_path):
         app.dependency_overrides.clear()
         engine.dispose()
 
+
 def test_list_reports_returns_created_items(tmp_path):
     db_file = tmp_path / "test_list_reports.db"
     engine = create_engine(f"sqlite:///{db_file}", connect_args={"check_same_thread": False})
@@ -830,11 +831,11 @@ def test_list_reports_returns_created_items(tmp_path):
         )
         assert create_resp.status_code == 201
 
-        list_resp = client.get("/reports")
-        assert list_resp.status_code == 200
-        rows = list_resp.json()
-        assert isinstance(rows, list)
-        assert any(r.get("contact_value") == "list-check@okaxis" for r in rows)
+        lookup_resp = client.get("/reports/lookup", params={"q": "list-check@okaxis"})
+        assert lookup_resp.status_code == 200
+        body = lookup_resp.json()
+        assert body["total_matches"] >= 1
+        assert any(r.get("contact_value") == "list-check@okaxis" for r in body["results"])
     finally:
         app.dependency_overrides.clear()
         engine.dispose()
