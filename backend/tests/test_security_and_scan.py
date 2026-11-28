@@ -1,4 +1,4 @@
-﻿from datetime import datetime, timezone
+from datetime import datetime, timezone
 from types import SimpleNamespace
 from uuid import uuid4
 from fastapi.testclient import TestClient
@@ -477,6 +477,58 @@ def test_analyze_message_amplifies_score_from_prior_entity_reports(tmp_path):
             ent["normalized_value"] == "known-mule@okicici" and ent["report_count"] == 1
             for ent in body["extracted_entities"]
         )
+    finally:
+        app.dependency_overrides.clear()
+        engine.dispose()
+
+def test_triage_update_defaults_score_when_omitted(tmp_path):
+    db_file = tmp_path / "test_triage_default_score.db"
+    engine = create_engine(f"sqlite:///{db_file}", connect_args={"check_same_thread": False})
+    TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+    Base.metadata.create_all(bind=engine)
+
+    analyst_user = SimpleNamespace(
+        id=uuid4(),
+        email="analyst@riskly.example",
+        role="analyst",
+        created_at=datetime.now(timezone.utc),
+    )
+
+    def override_get_db():
+        db = TestingSessionLocal()
+        try:
+            yield db
+        finally:
+            db.close()
+
+    def override_current_user():
+        return analyst_user
+
+    app.dependency_overrides[get_db] = override_get_db
+    app.dependency_overrides[get_current_user] = override_current_user
+    try:
+        client = TestClient(app)
+        create_resp = client.post(
+            "/reports",
+            json={
+                "contact_type": "upi",
+                "contact_value": "default-score@okaxis",
+                "report_type": "fraud",
+                "description": "Suspicious collect link",
+                "evidence": "SMS screenshot",
+            },
+        )
+        assert create_resp.status_code == 201
+        report_id = create_resp.json()["id"]
+
+        triage_resp = client.patch(
+            f"/reports/{report_id}/triage",
+            json={"status": "resolved"},
+        )
+        assert triage_resp.status_code == 200
+        body = triage_resp.json()
+        assert body["status"] == "resolved"
+        assert body["ml_risk_score"] == 85
     finally:
         app.dependency_overrides.clear()
         engine.dispose()
