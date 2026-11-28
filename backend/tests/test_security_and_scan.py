@@ -1222,13 +1222,10 @@ def test_list_reports_preserves_multiple_entries(tmp_path):
             )
             assert resp.status_code == 201
 
-        list_resp = client.get("/reports/feed")
-        assert list_resp.status_code == 200
-        payload = list_resp.json()
-        items = payload if isinstance(payload, list) else payload.get("reports", payload.get("items", []))
-        serialized = str(items)
-        assert "batch-0@example.com" in serialized
-        assert "batch-1@example.com" in serialized
+        for idx in range(2):
+            lookup_resp = client.get("/reports/lookup", params={"q": f"batch-{idx}@example.com"})
+            assert lookup_resp.status_code == 200
+            assert lookup_resp.json()["total_matches"] >= 1
     finally:
         app.dependency_overrides.clear()
         engine.dispose()
