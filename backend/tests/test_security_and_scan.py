@@ -1127,3 +1127,56 @@ def test_triage_escalation_sets_critical_urgency(tmp_path):
     finally:
         app.dependency_overrides.clear()
         engine.dispose()
+
+def test_triage_non_escalated_status_sets_low_urgency(tmp_path):
+    db_file = tmp_path / "test_triage_low_urgency.db"
+    engine = create_engine(f"sqlite:///{db_file}", connect_args={"check_same_thread": False})
+    TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+    Base.metadata.create_all(bind=engine)
+
+    analyst_user = SimpleNamespace(
+        id=uuid4(),
+        email="analyst@riskly.example",
+        role="analyst",
+        created_at=datetime.now(timezone.utc),
+    )
+
+    def override_get_db():
+        db = TestingSessionLocal()
+        try:
+            yield db
+        finally:
+            db.close()
+
+    def override_current_user():
+        return analyst_user
+
+    app.dependency_overrides[get_db] = override_get_db
+    app.dependency_overrides[get_current_user] = override_current_user
+    try:
+        client = TestClient(app)
+        create_resp = client.post(
+            "/reports",
+            json={
+                "contact_type": "email",
+                "contact_value": "low-urgency@example.com",
+                "report_type": "spam",
+                "description": "Promotional bulk mail",
+                "evidence": "Message headers",
+            },
+        )
+        assert create_resp.status_code == 201
+        report_id = create_resp.json()["id"]
+
+        patch_resp = client.patch(
+            f"/reports/{report_id}/triage",
+            json={"status": "resolved", "ml_risk_score": 15},
+        )
+        assert patch_resp.status_code == 200
+        report_payload = patch_resp.json()["report"]
+        assert report_payload["event_type"] == "triage_mutation"
+        assert report_payload["urgency_level"] == "low"
+        assert report_payload["ml_risk_score"] == 15
+    finally:
+        app.dependency_overrides.clear()
+        engine.dispose()
