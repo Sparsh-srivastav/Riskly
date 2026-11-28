@@ -1379,3 +1379,61 @@ def test_auth_refresh_token_valid_and_rejects_access_or_invalid_token(tmp_path):
     finally:
         app.dependency_overrides.clear()
         engine.dispose()
+
+def test_triage_patch_blocks_standard_user_role(tmp_path):
+    db_file = tmp_path / "test_triage_role_guard.db"
+    engine = create_engine(f"sqlite:///{db_file}", connect_args={"check_same_thread": False})
+    TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+    Base.metadata.create_all(bind=engine)
+
+    analyst_user = SimpleNamespace(
+        id=uuid4(),
+        email="analyst@riskly.example",
+        role="analyst",
+        created_at=datetime.now(timezone.utc),
+    )
+    standard_user = SimpleNamespace(
+        id=uuid4(),
+        email="viewer@riskly.example",
+        role="user",
+        created_at=datetime.now(timezone.utc),
+    )
+
+    def override_get_db():
+        db = TestingSessionLocal()
+        try:
+            yield db
+        finally:
+            db.close()
+
+    active_user = {"current": analyst_user}
+
+    def override_current_user():
+        return active_user["current"]
+
+    app.dependency_overrides[get_db] = override_get_db
+    app.dependency_overrides[get_current_user] = override_current_user
+    try:
+        client = TestClient(app)
+        create_resp = client.post(
+            "/reports",
+            json={
+                "contact_type": "email",
+                "contact_value": "guard-target@example.com",
+                "report_type": "phishing",
+                "description": "Credential harvest link",
+                "evidence": "Header dump",
+            },
+        )
+        assert create_resp.status_code == 201
+        report_id = create_resp.json()["id"]
+
+        active_user["current"] = standard_user
+        forbidden_resp = client.patch(
+            f"/reports/{report_id}/triage",
+            json={"status": "escalated", "ml_risk_score": 90},
+        )
+        assert forbidden_resp.status_code == 403
+    finally:
+        app.dependency_overrides.clear()
+        engine.dispose()
