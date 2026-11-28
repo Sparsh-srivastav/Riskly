@@ -539,3 +539,39 @@ def test_triage_update_defaults_score_when_omitted(tmp_path):
     finally:
         app.dependency_overrides.clear()
         engine.dispose()
+
+def test_lookup_returns_empty_matches_for_unseen_query(tmp_path):
+    db_file = tmp_path / "test_lookup_empty.db"
+    engine = create_engine(f"sqlite:///{db_file}", connect_args={"check_same_thread": False})
+    TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+    Base.metadata.create_all(bind=engine)
+
+    analyst_user = SimpleNamespace(
+        id=uuid4(),
+        email="analyst@riskly.example",
+        role="analyst",
+        created_at=datetime.now(timezone.utc),
+    )
+
+    def override_get_db():
+        db = TestingSessionLocal()
+        try:
+            yield db
+        finally:
+            db.close()
+
+    def override_current_user():
+        return analyst_user
+
+    app.dependency_overrides[get_db] = override_get_db
+    app.dependency_overrides[get_current_user] = override_current_user
+    try:
+        client = TestClient(app)
+        resp = client.get("/reports/lookup", params={"q": "unseen-handle-xyz"})
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["total_matches"] == 0
+        assert body["results"] == []
+    finally:
+        app.dependency_overrides.clear()
+        engine.dispose()
