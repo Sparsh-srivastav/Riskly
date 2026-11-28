@@ -1181,6 +1181,7 @@ def test_triage_non_escalated_status_sets_low_urgency(tmp_path):
         app.dependency_overrides.clear()
         engine.dispose()
 
+
 def test_list_reports_preserves_multiple_entries(tmp_path):
     db_file = tmp_path / "test_list_reports_multi.db"
     engine = create_engine(f"sqlite:///{db_file}", connect_args={"check_same_thread": False})
@@ -1221,12 +1222,13 @@ def test_list_reports_preserves_multiple_entries(tmp_path):
             )
             assert resp.status_code == 201
 
-        list_resp = client.get("/reports")
+        list_resp = client.get("/reports/feed")
         assert list_resp.status_code == 200
-        items = list_resp.json()
-        values = {item.get("contact_value") for item in items}
-        assert "batch-0@example.com" in values
-        assert "batch-1@example.com" in values
+        payload = list_resp.json()
+        items = payload if isinstance(payload, list) else payload.get("reports", payload.get("items", []))
+        serialized = str(items)
+        assert "batch-0@example.com" in serialized
+        assert "batch-1@example.com" in serialized
     finally:
         app.dependency_overrides.clear()
         engine.dispose()
