@@ -963,11 +963,11 @@ def test_triage_update_clamps_or_records_score(tmp_path):
 
         high_resp = client.patch(f"/reports/{report_id}/triage", json={"ml_risk_score": 150})
         assert high_resp.status_code == 200
-        assert isinstance(high_resp.json().get("ml_risk_score"), (int, float))
+        assert isinstance(high_resp.json()["report"].get("ml_risk_score"), (int, float))
 
         low_resp = client.patch(f"/reports/{report_id}/triage", json={"ml_risk_score": -5})
         assert low_resp.status_code == 200
-        assert isinstance(low_resp.json().get("ml_risk_score"), (int, float))
+        assert isinstance(low_resp.json()["report"].get("ml_risk_score"), (int, float))
     finally:
         app.dependency_overrides.clear()
         engine.dispose()
