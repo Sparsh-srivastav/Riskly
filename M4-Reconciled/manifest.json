@@ -1,0 +1,19 @@
+{
+  "milestone": "Riskly M4",
+  "files": [
+    {
+      "path": "frontend\\src\\App.jsx",
+      "sha256": "07b8ce21f4049d78534387694fdd1690fb8ba4270d4ab4b06e71f5c6fc06a52d",
+      "size": 65468,
+      "expected_source_sha256": "569de85636b190b3e22786faf7e871e390b9184a0e97dc932233412a3cc42848",
+      "updated_sha256": "07b8ce21f4049d78534387694fdd1690fb8ba4270d4ab4b06e71f5c6fc06a52d"
+    },
+    {
+      "path": "frontend\\src\\styles\\riskly-design-system.css",
+      "sha256": "6fb9783864480d2e158c7731be4c8b4acb9ccf127a917dd18daf5f982dcf05c8",
+      "size": 7937,
+      "expected_source_sha256": "d70734e16760c382af7012f8ca2aa9687f939558403c85a6d59550da527938df",
+      "updated_sha256": "6fb9783864480d2e158c7731be4c8b4acb9ccf127a917dd18daf5f982dcf05c8"
+    }
+  ]
+}

@@ -11,6 +11,7 @@ from sqlalchemy.orm import sessionmaker
 from app.core.database import Base, get_db
 from app.core.security import get_current_user, require_admin
 from app.main import app
+from app.models.refresh_token import RefreshToken
 from app.routes.report import analyze_message, _extract_candidates
 from app.schemas.auth import RegisterRequest
 from app.schemas.report import MessageScanRequest
@@ -1376,9 +1377,42 @@ def test_auth_refresh_token_valid_and_rejects_access_or_invalid_token(tmp_path):
         refreshed = ok_refresh.json()
         assert refreshed["access_token"]
         assert refreshed["refresh_token"]
+
+        # The original refresh token must not be reusable.
+        reused_original = client.post(
+            "/auth/refresh",
+            json={"refresh_token": tokens["refresh_token"]},
+        )
+        assert reused_original.status_code == 401
+
+        # The replacement token must work once.
+        second_refresh = client.post(
+            "/auth/refresh",
+            json={"refresh_token": refreshed["refresh_token"]},
+        )
+        assert second_refresh.status_code == 200
+        second_refreshed = second_refresh.json()
+        assert second_refreshed["access_token"]
+        assert second_refreshed["refresh_token"]
+
+        # The second refresh token must also be rejected after use.
+        reused_second = client.post(
+            "/auth/refresh",
+            json={"refresh_token": refreshed["refresh_token"]},
+        )
+        assert reused_second.status_code == 401
+
+        # Verify persisted revocation state.
+        with TestingSessionLocal() as db:
+            records = db.query(RefreshToken).all()
+            assert len(records) == 3
+            assert sum(record.revoked_at is not None for record in records) == 2
+            assert sum(record.revoked_at is None for record in records) == 1
+
     finally:
         app.dependency_overrides.clear()
         engine.dispose()
+
 
 def test_triage_patch_blocks_standard_user_role(tmp_path):
     db_file = tmp_path / "test_triage_role_guard.db"
@@ -1437,3 +1471,83 @@ def test_triage_patch_blocks_standard_user_role(tmp_path):
     finally:
         app.dependency_overrides.clear()
         engine.dispose()
+
+
+def test_logout_revokes_refresh_token(tmp_path):
+    db_file = tmp_path / "test_auth_logout.db"
+    engine = create_engine(
+        f"sqlite:///{db_file}",
+        connect_args={"check_same_thread": False},
+    )
+    TestingSessionLocal = sessionmaker(
+        autocommit=False,
+        autoflush=False,
+        bind=engine,
+    )
+    Base.metadata.create_all(bind=engine)
+
+    def override_get_db():
+        db = TestingSessionLocal()
+        try:
+            yield db
+        finally:
+            db.close()
+
+    app.dependency_overrides[get_db] = override_get_db
+
+    try:
+        client = TestClient(app)
+        creds = {
+            "email": "logout-user@riskly.example",
+            "password": "StrongPassword123!",
+        }
+
+        assert client.post("/auth/register", json=creds).status_code == 201
+
+        login_response = client.post("/auth/login", json=creds)
+        assert login_response.status_code == 200
+        tokens = login_response.json()
+        refresh_token = tokens["refresh_token"]
+
+        invalid_access_logout = client.post(
+            "/auth/logout",
+            json={"refresh_token": tokens["access_token"]},
+        )
+        assert invalid_access_logout.status_code == 401
+
+        invalid_garbage_logout = client.post(
+            "/auth/logout",
+            json={"refresh_token": "not-a-valid-jwt"},
+        )
+        assert invalid_garbage_logout.status_code == 401
+
+        logout_response = client.post(
+            "/auth/logout",
+            json={"refresh_token": refresh_token},
+        )
+        assert logout_response.status_code == 200
+        assert logout_response.json()["message"] == "Logged out successfully"
+
+        # Logout is idempotent for an already-revoked token.
+        repeated_logout = client.post(
+            "/auth/logout",
+            json={"refresh_token": refresh_token},
+        )
+        assert repeated_logout.status_code == 200
+
+        # A logged-out refresh token cannot obtain new tokens.
+        refresh_response = client.post(
+            "/auth/refresh",
+            json={"refresh_token": refresh_token},
+        )
+        assert refresh_response.status_code == 401
+
+        with TestingSessionLocal() as db:
+            records = db.query(RefreshToken).all()
+            assert len(records) == 1
+            assert records[0].revoked_at is not None
+
+    finally:
+        app.dependency_overrides.clear()
+        engine.dispose()
+

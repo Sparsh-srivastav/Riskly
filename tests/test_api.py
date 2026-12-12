@@ -1,4 +1,4 @@
-import os
+﻿import os
 import sys
 import uuid
 import pytest
@@ -45,15 +45,50 @@ def clean_db():
     yield
 
 
+
+
+def authenticated_headers(email):
+    password = "securepassword123"
+
+    register_response = client.post(
+        "/auth/register",
+        json={"email": email, "password": password},
+    )
+    assert register_response.status_code == 201
+
+    login_response = client.post(
+        "/auth/login",
+        json={"email": email, "password": password},
+    )
+    assert login_response.status_code == 200
+
+    access_token = login_response.json()["access_token"]
+    return {"Authorization": f"Bearer {access_token}"}
+
+
+def test_protected_report_endpoints_reject_unauthenticated_requests():
+    reputation = client.get(
+        "/reports/reputation",
+        params={"contact_type": "phone", "contact_value": "+918888888888"},
+    )
+    analytics = client.get("/reports/analytics/summary")
+    lookup = client.get("/reports/lookup", params={"q": "test-contact"})
+
+    assert reputation.status_code == 401
+    assert analytics.status_code == 401
+    assert lookup.status_code == 401
+
 def test_health_or_root():
     response = client.get("/")
     assert response.status_code in [200, 404]
 
 
 def test_reputation_lookup_empty():
+    headers = authenticated_headers("rep-empty@riskly.dev")
     response = client.get(
         "/reports/reputation",
         params={"contact_type": "phone", "contact_value": "+918888888888"},
+        headers=headers,
     )
     assert response.status_code == 200
     data = response.json()
@@ -85,9 +120,11 @@ def test_reputation_lookup_with_data():
     db.commit()
     db.close()
 
+    headers = authenticated_headers("rep-data@riskly.dev")
     response = client.get(
         "/reports/reputation",
         params={"contact_type": "phone", "contact_value": "+918800112233"},
+        headers=headers,
     )
     assert response.status_code == 200
     data = response.json()
@@ -110,13 +147,14 @@ def test_websocket_feed_connection():
     with client.websocket_connect("/ws/feed") as websocket:
         assert websocket is not None
 
+
 def test_auth_registration_and_login_dual_tokens():
     reg_resp = client.post(
         "/auth/register",
         json={"email": "officer@riskly.dev", "password": "securepassword123", "role": "admin"}
     )
     assert reg_resp.status_code == 201
-    assert reg_resp.json()["role"] == "admin"
+    assert reg_resp.json()["role"] == "analyst"
 
     login_resp = client.post(
         "/auth/login",
@@ -126,7 +164,7 @@ def test_auth_registration_and_login_dual_tokens():
     data = login_resp.json()
     assert "access_token" in data
     assert "refresh_token" in data
-    assert data["role"] == "admin"
+    assert data["role"] == "analyst"
 
 
 def test_auth_refresh_rotation():

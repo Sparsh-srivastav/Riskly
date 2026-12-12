@@ -1,4 +1,8 @@
-﻿import { useState, useEffect, useRef } from 'react';
+﻿import './styles/riskly-design-system.css';
+import './styles/auth.css';
+import ThreatGrid from './components/auth/ThreatGrid.jsx';
+import ShieldField from './components/auth/ShieldField.jsx';
+import { useState, useEffect, useRef } from 'react';
 import { 
   ShieldAlert, Activity, Search, RefreshCw, AlertTriangle, 
   Send, KeyRound, Database, TrendingUp,
@@ -7,9 +11,8 @@ import {
 import { downloadCSV, downloadJSON } from './utils/dossierExport';
 
 import { applyTriageMutationToRows } from './utils/triageStream.js';
-const API_BASE = 'http://127.0.0.1:8000';
-const WS_BASE = 'ws://127.0.0.1:8000/ws/feed';
-
+const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
+const WS_BASE = import.meta.env.VITE_WS_URL || `${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}/ws/feed`;
 const api = async (path, method = 'GET', body = null, token = null) => {
   const headers = { 'Content-Type': 'application/json' };
   const auth = token || localStorage.getItem('token');
@@ -41,8 +44,13 @@ const VECTOR_CONFIG = {
 };
 
 export default function App() {
+  const [activeSection, setActiveSection] = useState('overview');
   const [token, setToken] = useState(() => localStorage.getItem('token') || '');
   const [currentUser, setCurrentUser] = useState(null);
+  const [authChecking, setAuthChecking] = useState(
+    () => Boolean(localStorage.getItem('token'))
+  );
+  const [authSubmitting, setAuthSubmitting] = useState(false);
   const [reports, setReports] = useState([]);
   const [wsStatus, setWsStatus] = useState('Connecting');
   const [msgScan, setMsgScan] = useState({ channel: 'sms', sender: '', subject: '', content: '', consent_granted: true });
@@ -59,8 +67,11 @@ export default function App() {
     categories: {}
   });
 
-  const [auth, setAuth] = useState({ email: 'analyst@riskly.dev', password: 'analyst123' });
+  const [auth, setAuth] = useState({ email: '', password: '' });
   const [authErr, setAuthErr] = useState('');
+  const [authMode, setAuthMode] = useState('login');
+  const [registerPasswordConfirm, setRegisterPasswordConfirm] = useState('');
+  const [authSuccess, setAuthSuccess] = useState('');
 
   const [rep, setRep] = useState({
     contact_type: 'phone',
@@ -93,15 +104,22 @@ export default function App() {
   };
 
   useEffect(() => {
+    if (!currentUser) return;
+
     const initialTimer = setTimeout(fetchMetrics, 0);
     const interval = setInterval(fetchMetrics, 4000);
+
     return () => {
       clearTimeout(initialTimer);
       clearInterval(interval);
     };
-  }, []);
+  }, [currentUser]);
 
   useEffect(() => {
+    if (!currentUser) {
+      return;
+    }
+
     let t;
     const connect = () => {
       const ws = new WebSocket(WS_BASE);
@@ -143,31 +161,165 @@ export default function App() {
       if (wsRef.current) wsRef.current.close();
       clearTimeout(t);
     };
-  }, []);
+  }, [currentUser]);
 
-  useEffect(() => { if (!token) return; let active = true; (async () => { try { const me = await api('/auth/me', 'GET', null, token); if (active) setCurrentUser(me); } catch { const rt = localStorage.getItem('refresh_token'); if (!rt) { if (active) { localStorage.removeItem('token'); setToken(''); setCurrentUser(null); } return; } try { const rf = await api('/auth/refresh', 'POST', { refresh_token: rt }); localStorage.setItem('token', rf.access_token); if (rf.refresh_token) localStorage.setItem('refresh_token', rf.refresh_token); if (active) { setToken(rf.access_token); const me = await api('/auth/me', 'GET', null, rf.access_token); if (active) setCurrentUser(me); } } catch { localStorage.removeItem('token'); localStorage.removeItem('refresh_token'); if (active) { setToken(''); setCurrentUser(null); } } } })(); return () => { active = false; }; }, [token]);
+  useEffect(() => {
+    let active = true;
+
+    const verifySession = async () => {
+      if (!token) {
+        setCurrentUser(null);
+        setAuthChecking(false);
+        return;
+      }
+
+      setAuthChecking(true);
+
+      try {
+        let user;
+
+        try {
+          user = await api('/auth/me', 'GET', null, token);
+        } catch {
+          const refreshToken = localStorage.getItem('refresh_token');
+          if (!refreshToken) throw new Error('Session expired');
+
+          const refreshed = await api('/auth/refresh', 'POST', {
+            refresh_token: refreshToken
+          });
+
+          localStorage.setItem('token', refreshed.access_token);
+          if (refreshed.refresh_token) {
+            localStorage.setItem('refresh_token', refreshed.refresh_token);
+          }
+
+          if (!active) return;
+
+          setToken(refreshed.access_token);
+          user = await api('/auth/me', 'GET', null, refreshed.access_token);
+        }
+
+        if (active) {
+          setCurrentUser(user);
+          setAuthErr('');
+        }
+      } catch {
+        localStorage.removeItem('token');
+        localStorage.removeItem('refresh_token');
+
+        if (active) {
+          setToken('');
+          setCurrentUser(null);
+        }
+      } finally {
+        if (active) setAuthChecking(false);
+      }
+    };
+
+    verifySession();
+
+    return () => {
+      active = false;
+    };
+  }, [token]);
 
   const handleLogin = async (e) => {
     e.preventDefault();
     setAuthErr('');
+    setAuthSubmitting(true);
+
     try {
       const data = await api('/auth/login', 'POST', {
         email: auth.email.trim(),
-        password: auth.password.trim()
+        password: auth.password
       });
+
       localStorage.setItem('token', data.access_token);
-      if (data.refresh_token) localStorage.setItem('refresh_token', data.refresh_token);
+      if (data.refresh_token) {
+        localStorage.setItem('refresh_token', data.refresh_token);
+      }
+
+      setCurrentUser(null);
+      setAuthChecking(true);
       setToken(data.access_token);
+      setAuth(a => ({ ...a, password: '' }));
     } catch (err) {
       setAuthErr(err.message);
+    } finally {
+      setAuthSubmitting(false);
     }
   };
 
-  const handleLogout = () => {
-    localStorage.removeItem('token');
-    localStorage.removeItem('refresh_token');
-    setToken('');
-    setCurrentUser(null);
+  const handleRegister = async (e) => {
+    e.preventDefault();
+    setAuthErr('');
+    setAuthSuccess('');
+
+    if (auth.password.length < 8) {
+      setAuthErr('Password must contain at least 8 characters.');
+      return;
+    }
+
+    if (auth.password.length > 128) {
+      setAuthErr('Password must not exceed 128 characters.');
+      return;
+    }
+
+    if (auth.password !== registerPasswordConfirm) {
+      setAuthErr('Passwords do not match.');
+      return;
+    }
+
+    setAuthSubmitting(true);
+
+    try {
+      const response = await fetch(`${API_BASE}/auth/register`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: auth.email.trim(),
+          password: auth.password
+        })
+      });
+
+      const data = await response.json().catch(() => ({}));
+
+      if (!response.ok) {
+        const detail = Array.isArray(data.detail)
+          ? data.detail.map(item => item.msg).join(', ')
+          : (data.detail || `Registration failed (HTTP ${response.status})`);
+        throw new Error(detail);
+      }
+
+      setAuth(a => ({ ...a, password: '' }));
+      setRegisterPasswordConfirm('');
+      setAuthMode('login');
+      setAuthSuccess('Analyst account created successfully. You can now sign in.');
+    } catch (err) {
+      setAuthErr(err.message || 'Unable to create your account.');
+    } finally {
+      setAuthSubmitting(false);
+    }
+  };
+  const handleLogout = async () => {
+    const refreshToken = localStorage.getItem('refresh_token');
+
+    try {
+      if (refreshToken) {
+        await fetch(`${API_BASE}/auth/logout`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ refresh_token: refreshToken })
+        });
+      }
+    } catch {
+      // Clear the local session even if the server is unreachable.
+    } finally {
+      localStorage.removeItem('token');
+      localStorage.removeItem('refresh_token');
+      setToken('');
+      setCurrentUser(null);
+    }
   };
 
   const handleAnalyzeMessage = async (e) => {
@@ -274,6 +426,28 @@ export default function App() {
     }
   };
 
+  const navigateToSection = (section) => {
+    setActiveSection(section);
+    const target = document.getElementById(`riskly-${section}`);
+    target?.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
+  };
+
+  useEffect(() => {
+    const sectionIds = ['overview', 'threat-intelligence', 'live-feed', 'analytics', 'message-scanner', 'report-incident', 'settings'];
+    const elements = sectionIds.map(id => document.getElementById(`riskly-${id}`)).filter(Boolean);
+    if (!('IntersectionObserver' in window) || !elements.length) return undefined;
+
+    const observer = new IntersectionObserver(entries => {
+      const visible = entries
+        .filter(entry => entry.isIntersecting)
+        .sort((a, b) => b.intersectionRatio - a.intersectionRatio)[0];
+      if (visible?.target.id) setActiveSection(visible.target.id.replace('riskly-', ''));
+    }, { rootMargin: '-18% 0px -65% 0px', threshold: [0, 0.15, 0.35, 0.6] });
+
+    elements.forEach(element => observer.observe(element));
+    return () => observer.disconnect();
+  }, []);
+
   const totalCatReports = Object.values(metrics.categories || {}).reduce((a, b) => a + b, 0) || 1;
 
   const filteredReports = reports.filter(item => {
@@ -282,8 +456,226 @@ export default function App() {
     return (item.report_type || '').toLowerCase() === feedFilter.toLowerCase();
   });
 
+  if (authChecking) {
+    return (
+      <main style={{
+        minHeight: '100vh',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        background: '#0B0E14',
+        color: '#cbd5e1',
+        fontFamily: 'inherit'
+      }}>
+        <div style={{ textAlign: 'center' }}>
+          <ShieldAlert style={{ width: '34px', height: '34px', color: '#3B82F6', margin: '0 auto 16px' }} />
+          <p style={{ fontSize: '13px' }}>Verifying secure analyst session...</p>
+        </div>
+      </main>
+    );
+  }
+
+  if (!currentUser) {
+    return (
+      <main className="riskly-auth-screen">
+        <ShieldField />
+        <section className="riskly-auth-visual">
+          <div className="riskly-auth-brand">
+            <span className="riskly-auth-brand-mark" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none">
+                <path d="M12 2.5 20 6v5.5c0 5.1-3.4 8.3-8 10-4.6-1.7-8-4.9-8-10V6l8-3.5Z" fill="currentColor" />
+              </svg>
+            </span>
+            <span>RISKLY</span>
+          </div>
+
+          <div className="riskly-auth-visual-content">
+            <h1>See threats before they become risks.</h1>
+
+            <ThreatGrid /></div>
+        </section>
+
+        <section className="riskly-auth-form-side">
+                    <svg
+            className="riskly-smoke-filter-defs"
+            aria-hidden="true"
+            focusable="false"
+            width="0"
+            height="0"
+          >
+            <defs>
+              <filter
+                id="riskly-smoke-turbulence"
+                x="-40%"
+                y="-40%"
+                width="180%"
+                height="180%"
+                colorInterpolationFilters="sRGB"
+              >
+                <feTurbulence
+                  type="fractalNoise"
+                  baseFrequency="0.018 0.045"
+                  numOctaves="3"
+                  seed="8"
+                  stitchTiles="stitch"
+                  result="smokeNoise"
+                >
+                  <animate
+                    attributeName="baseFrequency"
+                    values="0.018 0.045;0.024 0.055;0.018 0.045"
+                    dur="12s"
+                    repeatCount="indefinite"
+                  />
+                </feTurbulence>
+                <feDisplacementMap
+                  in="SourceGraphic"
+                  in2="smokeNoise"
+                  scale="38"
+                  xChannelSelector="R"
+                  yChannelSelector="G"
+                />
+              </filter>
+            </defs>
+          </svg>
+          <div className={`riskly-auth-card${authErr ? ' riskly-auth-shake' : ''}`}>
+            <h2>
+              {authMode === 'login' ? 'Welcome back' : 'Create your account'}
+            </h2>
+            <p className="riskly-auth-subtitle">
+              {authMode === 'login'
+                ? 'Sign in to access your Riskly analyst dashboard.'
+                : 'Register to get secure analyst access to Riskly.'}
+            </p>
+
+            <form
+              onSubmit={handleLogin}
+              style={{
+                display: authMode === 'login' ? 'flex' : 'none',
+                flexDirection: 'column',
+                gap: '0'
+              }}
+            >
+              <label>
+                Email address
+                <input
+                  type="email"
+                  required
+                  autoComplete="username"
+                  value={auth.email}
+                  onChange={e => setAuth(a => ({ ...a, email: e.target.value }))}
+                  placeholder="Enter your registered email"
+                />
+              </label>
+
+              <label>
+                Password
+                <input
+                  type="password"
+                  required
+                  autoComplete="current-password"
+                  value={auth.password}
+                  onChange={e => setAuth(a => ({ ...a, password: e.target.value }))}
+                  placeholder="Enter your password"
+                />
+              </label>
+
+              {authErr && <p className="riskly-auth-error" role="alert">{authErr}</p>}
+
+              <button className="riskly-auth-button" type="submit" disabled={authSubmitting}>
+                {authSubmitting ? 'Authenticating...' : 'Sign In Securely'}
+              </button>
+            </form>
+
+            <form
+              onSubmit={handleRegister}
+              style={{
+                display: authMode === 'register' ? 'flex' : 'none',
+                flexDirection: 'column',
+                gap: '0'
+              }}
+            >
+              <label>
+                Email address
+                <input
+                  type="email"
+                  required
+                  autoComplete="email"
+                  value={auth.email}
+                  onChange={e => setAuth(a => ({ ...a, email: e.target.value }))}
+                  placeholder="Enter your email"
+                />
+              </label>
+
+              <label>
+                Password
+                <input
+                  type="password"
+                  required
+                  minLength={8}
+                  maxLength={128}
+                  autoComplete="new-password"
+                  value={auth.password}
+                  onChange={e => setAuth(a => ({ ...a, password: e.target.value }))}
+                  placeholder="Create a password (8â€“128 characters)"
+                />
+              </label>
+
+              <label>
+                Confirm password
+                <input
+                  type="password"
+                  required
+                  autoComplete="new-password"
+                  value={registerPasswordConfirm}
+                  onChange={e => setRegisterPasswordConfirm(e.target.value)}
+                  placeholder="Re-enter your password"
+                />
+              </label>
+
+              {authErr && <p className="riskly-auth-error" role="alert">{authErr}</p>}
+
+              <button className="riskly-auth-button" type="submit" disabled={authSubmitting}>
+                {authSubmitting ? 'Creating account...' : 'Create Analyst Account'}
+              </button>
+            </form>
+
+            {authSuccess && (
+              <p className="riskly-auth-success" role="status">{authSuccess}</p>
+            )}
+
+            <button
+              className="riskly-auth-button is-secondary"
+              type="button"
+              disabled={authSubmitting}
+              onClick={() => {
+                setAuthMode(mode => mode === 'login' ? 'register' : 'login');
+                setAuthErr('');
+                setAuthSuccess('');
+                setRegisterPasswordConfirm('');
+                setAuth(a => ({ ...a, password: '' }));
+              }}
+            >
+              {authMode === 'login'
+                ? 'New to Riskly? Create an analyst account'
+                : 'Already registered? Sign in'}
+            </button>
+
+            <p style={{
+              margin: '20px 0 0',
+              textAlign: 'center',
+              fontSize: '11px',
+              color: 'var(--auth-muted)'
+            }}>
+              Protected analyst access Â· Secure session verification
+            </p>
+          </div>
+        </section>
+      </main>
+    );
+  }
+
   return (
-    <div style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', background: '#0B0E14' }}>
+    <div className="riskly-app" style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', background: '#0B0E14' }}>
       
       {/* Top Navbar */}
       <header style={{ 
@@ -348,7 +740,7 @@ export default function App() {
             <span className="font-mono" style={{ fontSize: '11px', color: '#94a3b8' }}>Pipeline: {wsStatus}</span>
           </div>
 
-          {token ? (
+          {currentUser ? (
             <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
               <span style={{ 
                 fontSize: '11px', 
@@ -450,14 +842,64 @@ export default function App() {
         </div>
       </section>
 
+      <nav className="riskly-workspace-nav" aria-label="Riskly workspace navigation">
+        <div className="riskly-workspace-nav-inner">
+          <div className="riskly-nav-group">
+            <span className="riskly-nav-caption">WORKSPACE</span>
+            {[
+              ['overview', 'Overview'],
+              ['threat-intelligence', 'Threat intelligence'],
+              ['live-feed', 'Live threat feed'],
+              ['analytics', 'Analytics'],
+              ['message-scanner', 'Message scanner'],
+              ['report-incident', 'Report incident'],
+            ].map(([id, label]) => (
+              <button key={id} type="button" className={`riskly-nav-item${activeSection === id ? ' is-active' : ''}`} onClick={() => navigateToSection(id)} aria-current={activeSection === id ? 'page' : undefined}>
+                <span className="riskly-nav-dot" aria-hidden="true" />{label}
+              </button>
+            ))}
+          </div>
+          <div className="riskly-nav-group riskly-nav-secondary">
+            <span className="riskly-nav-caption">MORE</span>
+            {[
+              ['cases', 'Case management'],
+              ['dossiers', 'Threat dossiers'],
+              ['settings', 'Settings'],
+            ].map(([id, label]) => (
+              <button key={id} type="button" className={`riskly-nav-item${activeSection === id ? ' is-active' : ''}`} onClick={() => id === 'settings' ? navigateToSection(id) : (setActiveSection(id), document.getElementById(`riskly-${id}-placeholder`)?.scrollIntoView({ behavior: 'smooth', block: 'center' }))} aria-current={activeSection === id ? 'page' : undefined}>
+                <span className="riskly-nav-dot" aria-hidden="true" />{label}
+                {(id === 'cases' || id === 'dossiers') && <span className="riskly-nav-soon">Coming soon</span>}
+              </button>
+            ))}
+          </div>
+        </div>
+      </nav>
+
+      {/* Milestone 4: dashboard overview and primary actions */}
+      <section className="riskly-overview-hero" aria-labelledby="riskly-overview-title">
+        <div className="riskly-overview-copy">
+          <span className="riskly-eyebrow">FRAUD INTELLIGENCE WORKSPACE</span>
+          <h1 id="riskly-overview-title">Overview</h1>
+          <p>Monitor emerging threats, assess suspicious activity, and respond with actionable intelligence.</p>
+        </div>
+        <div className="riskly-quick-actions" aria-label="Quick actions">
+          <button type="button" className="riskly-action-secondary" onClick={() => navigateToSection('message-scanner')}>
+            <ShieldAlert aria-hidden="true" size={16} /> Scan a message
+          </button>
+          <button type="button" className="riskly-action-primary" onClick={() => navigateToSection('report-incident')}>
+            <AlertTriangle aria-hidden="true" size={16} /> Report an incident
+          </button>
+        </div>
+      </section>
+
       {/* Main Command Dashboard */}
-      <main className="soc-main-grid">
+      <main id="riskly-overview" className="soc-main-grid">
         
         {/* Column 1: Universal Scanner & Ingestion Stream */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
           
           {/* Universal Reputation Scanner */}
-          <div className="risk-card" style={{ padding: '18px' }}>
+          <div id="riskly-threat-intelligence" className="risk-card" style={{ padding: '18px' }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '14px' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                 <Search style={{ width: '15px', height: '15px', color: '#60A5FA' }} />
@@ -585,7 +1027,7 @@ export default function App() {
                       {scanRes.matches.map((m, i) => (
                         <div key={m.id || i} style={{ background: '#121522', border: '1px solid rgba(255,255,255,0.05)', borderRadius: '7px', padding: '8px 10px' }}>
                           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', marginBottom: '4px' }}>
-                            <span className="font-mono" style={{ fontSize: '10px', fontWeight: '700', textTransform: 'uppercase', color: '#60A5FA' }}>{m.report_type || 'report'} ? {m.status || 'logged'}</span>
+                            <span className="font-mono" style={{ fontSize: '10px', fontWeight: '700', textTransform: 'uppercase', color: '#60A5FA' }}>{m.report_type || 'report'} Â· {m.status || 'logged'}</span>
                             <span className="font-mono" style={{ fontSize: '10px', color: '#94a3b8' }}>Risk {m.ml_risk_score ?? 0}%</span>
                           </div>
                           {m.description && <p style={{ fontSize: '11px', color: '#cbd5e1', lineHeight: '1.35', margin: '0 0 4px 0' }}>{m.description}</p>}
@@ -603,7 +1045,7 @@ export default function App() {
           </div>
 
           {/* Live Ingestion Stream */}
-          <div className="risk-card" style={{ padding: '18px', display: 'flex', flexDirection: 'column', flex: 1, minHeight: '480px' }}>
+          <div id="riskly-live-feed" className="risk-card" style={{ padding: '18px', display: 'flex', flexDirection: 'column', flex: 1, minHeight: '480px' }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '14px' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                 <Activity style={{ width: '15px', height: '15px', color: '#38bdf8' }} />
@@ -731,7 +1173,7 @@ export default function App() {
         <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
           
           {/* Threat Vector Distribution */}
-          <div className="risk-card" style={{ padding: '18px' }}>
+          <div id="riskly-analytics" className="risk-card" style={{ padding: '18px' }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '14px' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                 <BarChart3 style={{ width: '15px', height: '15px', color: '#60A5FA' }} />
@@ -785,7 +1227,7 @@ export default function App() {
           </div>
 
           {/* Permission-Gated Mail & Message Fraud Scanner */}
-          <div className="risk-card" style={{ padding: '18px' }}>
+          <div id="riskly-message-scanner" className="risk-card" style={{ padding: '18px' }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '6px' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                 <ShieldAlert style={{ width: '15px', height: '15px', color: '#60A5FA' }} />
@@ -872,7 +1314,7 @@ export default function App() {
           </div>
 
           {/* Submit Fraud Incident */}
-          <div className="risk-card" style={{ padding: '18px' }}>
+          <div id="riskly-report-incident" className="risk-card" style={{ padding: '18px' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '4px' }}>
               <AlertTriangle style={{ width: '15px', height: '15px', color: '#f59e0b' }} />
               <span style={{ fontSize: '12px', fontWeight: '700', textTransform: 'uppercase', letterSpacing: '0.04em', color: '#e2e8f0' }}>Dispatch Incident Log</span>
@@ -969,7 +1411,7 @@ export default function App() {
           </div>
 
           {/* Analyst Authentication */}
-          <div className="risk-card" style={{ padding: '16px' }}>
+          <div id="riskly-settings" className="risk-card" style={{ padding: '16px' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '10px' }}>
               <KeyRound style={{ width: '14px', height: '14px', color: '#60A5FA' }} />
               <span style={{ fontSize: '11px', fontWeight: '700', textTransform: 'uppercase', letterSpacing: '0.04em', color: '#cbd5e1' }}>Operator Credentials</span>
@@ -1033,9 +1475,28 @@ export default function App() {
         </div>
 
       </main>
+      <section className="riskly-roadmap" aria-label="Additional workspace modules">
+        <article id="riskly-cases-placeholder" className="riskly-roadmap-card">
+          <span className="riskly-roadmap-kicker">WORKSPACE MODULE Â· IN DEVELOPMENT</span>
+          <h2>Case management</h2>
+          <p>Case assignment, investigation timelines and audit history will appear here after the case and audit APIs are implemented.</p>
+        </article>
+        <article id="riskly-dossiers-placeholder" className="riskly-roadmap-card">
+          <span className="riskly-roadmap-kicker">WORKSPACE MODULE Â· IN DEVELOPMENT</span>
+          <h2>Threat dossiers</h2>
+          <p>Identity dossiers will be expanded with permission-aware evidence access and sanitized shared intelligence.</p>
+        </article>
+      </section>
     </div>
   );
 }
+
+
+
+
+
+
+
 
 
 

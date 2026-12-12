@@ -1,0 +1,71 @@
+import { useEffect, useRef } from 'react';
+import { createShieldEngine } from './shieldEngine.js';
+
+// Full-screen canvas behind the sign-in screen. It reads the card position every frame,
+// so the shield follows the card when the layout or window size changes.
+export default function ShieldField() {
+  const ref = useRef(null);
+
+  useEffect(() => {
+    const cv = ref.current;
+    const screen = cv && cv.parentElement;
+    if (!cv || !screen) return undefined;
+    const ctx = cv.getContext('2d');
+    if (!ctx) return undefined;
+
+    const engine = createShieldEngine(ctx);
+    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    let dpr = 1;
+    let W = 1;
+    let H = 1;
+    let raf = 0;
+    let last = performance.now();
+
+    const size = () => {
+      const r = screen.getBoundingClientRect();
+      dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+      W = Math.max(1, Math.round(r.width));
+      H = Math.max(1, Math.round(r.height));
+      cv.width = Math.round(W * dpr);
+      cv.height = Math.round(H * dpr);
+      cv.style.width = W + 'px';
+      cv.style.height = H + 'px';
+    };
+
+    const geom = () => {
+      const card = screen.querySelector('.riskly-auth-card');
+      if (!card) return null;
+      const s = screen.getBoundingClientRect();
+      const c = card.getBoundingClientRect();
+      return { W, H, cx: c.left - s.left + c.width / 2, cy: c.top - s.top + c.height / 2, cw: c.width, ch: c.height };
+    };
+
+    const render = (dt) => {
+      const g = geom();
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      if (!g) { ctx.clearRect(0, 0, W, H); return; }
+      if (dt === 0) engine.still(g);
+      else engine.frame(dt, g, W < 700 ? 0.6 : 1);
+    };
+
+    const loop = (now) => {
+      const dt = (now - last) / 1000;
+      last = now;
+      render(dt);
+      raf = requestAnimationFrame(loop);
+    };
+
+    size();
+    if (reduce) render(0);
+    else raf = requestAnimationFrame(loop);
+
+    const ro = new ResizeObserver(() => { size(); if (reduce) render(0); });
+    ro.observe(screen);
+    const card = screen.querySelector('.riskly-auth-card');
+    if (card) ro.observe(card);
+
+    return () => { cancelAnimationFrame(raf); ro.disconnect(); };
+  }, []);
+
+  return <canvas ref={ref} className="riskly-shield-canvas" aria-hidden="true" />;
+}

@@ -1,0 +1,29 @@
+import { useMemo } from 'react';
+
+const DOT_COUNT = 98;
+const CYCLE_SECONDS = 6;
+
+export default function ThreatGrid() {
+  const dots = useMemo(
+    () =>
+      Array.from({ length: DOT_COUNT }, (_, index) => ({
+        id: index,
+        isThreat: ((index * 37 + 17) % 100) < 9,
+        delay: `${((index % 14) / 14) * CYCLE_SECONDS}s`,
+      })),
+    []
+  );
+
+  return (
+    <div className="riskly-auth-threat-grid" aria-hidden="true">
+      {dots.map((dot) => (
+        <span
+          key={dot.id}
+          className={`riskly-auth-dot${dot.isThreat ? ' is-threat' : ''}`}
+          style={{ '--dot-delay': dot.delay }}
+        />
+      ))}
+      <span className="riskly-auth-sweep" />
+    </div>
+  );
+}

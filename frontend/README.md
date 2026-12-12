@@ -1,16 +1,21 @@
-# React + Vite
+# Riskly Milestone 3 — Workspace navigation integration
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+This patch adds a responsive workspace navigation layer to the existing API-backed Riskly frontend. Existing authentication, refresh-token handling, reporting, message analysis, threat lookup, live feed and export logic are retained.
 
-Currently, two official plugins are available:
+## Navigation
+- Overview
+- Threat intelligence
+- Live threat feed
+- Analytics
+- Message scanner
+- Report incident
+- Settings
+- Case management and Threat dossiers are visible as in-development placeholders; no unsupported API is invented.
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+## Configuration
+Copy `.env.example` to `.env.local` and set `VITE_API_BASE_URL`. `VITE_WS_URL` is optional and defaults to the API host using the WebSocket scheme and `/ws/feed` path.
 
-## React Compiler
+## Apply
+Back up `frontend/src/App.jsx` and `frontend/src/main.jsx`, then extract the ZIP at the project root. The patch includes only frontend source and a placeholder environment example.
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
-
-## Expanding the ESLint configuration
-
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and [`typescript-eslint`](https://typescript-eslint.io) in your project.
+Run from `frontend`: `npm test`, `npm run build`, and `npm run lint`.

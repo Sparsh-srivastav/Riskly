@@ -31,25 +31,11 @@ class TriageUpdate(BaseModel):
     ml_risk_score: Optional[int] = None
     status: Optional[str] = None
 
-def get_or_create_system_user(db: Session) -> uuid.UUID:
-    user = db.query(User).filter(User.email == "analyst@riskly.dev").first()
-    if not user:
-        user = db.query(User).first()
-    if not user:
-        user = User(
-            email="analyst@riskly.dev",
-            password_hash="mock_password_hash",
-            role="analyst",
-        )
-        db.add(user)
-        db.commit()
-        db.refresh(user)
-    return user.id
-
 @router.get("/reputation")
 def get_reputation(
     contact_type: str,
     contact_value: str,
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     c_type = contact_type.strip().lower()
@@ -97,7 +83,10 @@ def get_reputation(
     }
 
 @router.get("/analytics/summary")
-def get_analytics_summary(db: Session = Depends(get_db)):
+def get_analytics_summary(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
     total_reports = db.query(Report).count()
     total_identities = db.query(ContactIdentity).count()
 
@@ -140,7 +129,7 @@ async def create_report(
         db.commit()
         db.refresh(identity)
 
-    reporter_id = current_user.id or get_or_create_system_user(db)
+    reporter_id = current_user.id
 
     initial_status = "critical" if payload.report_type in ["fraud", "phishing"] else "pending"
     report = Report(
@@ -216,7 +205,11 @@ async def update_report_triage(
     return {"status": "success", "report": event_payload}
 
 @router.get("/lookup")
-def lookup_threat(q: str, db: Session = Depends(get_db)):
+def lookup_threat(
+    q: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
     query = q.strip().lower()
     if not query:
         return {"query": query, "results": []}
@@ -418,3 +411,32 @@ def analyze_message(
         recommended_action=recommended_action,
         raw_content_stored=False,
     )
+
+
+@router.get("")
+def list_reports(
+    limit: int = 50,
+    current_user: User = Depends(require_role(["analyst", "admin"])),
+    db: Session = Depends(get_db),
+):
+    rows = (
+        db.query(Report, ContactIdentity)
+        .join(ContactIdentity, ContactIdentity.id == Report.identity_id)
+        .order_by(Report.created_at.desc())
+        .limit(max(1, min(limit, 200)))
+        .all()
+    )
+    return [
+        {
+            "id": str(r.id),
+            "contact_type": i.contact_type,
+            "contact_value": i.normalized_value,
+            "report_type": r.report_type,
+            "description": r.description,
+            "status": r.status,
+            "ml_risk_score": 85 if r.report_type in ["fraud", "impersonation"] else 45,
+            "urgency_level": "critical" if r.status in ["critical", "escalated"] else "low",
+            "created_at": str(r.created_at),
+        }
+        for r, i in rows
+    ]
