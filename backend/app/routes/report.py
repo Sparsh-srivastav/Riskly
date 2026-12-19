@@ -1,7 +1,8 @@
-﻿from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 from sqlalchemy import func
 import re
+from datetime import datetime, timedelta, timezone
 from typing import Optional, List, Tuple
 from pydantic import BaseModel
 import uuid
@@ -90,22 +91,38 @@ def get_analytics_summary(
     total_reports = db.query(Report).count()
     total_identities = db.query(ContactIdentity).count()
 
-    escalated_count = db.query(Report).filter(Report.status.in_(["critical", "flagged", "escalated"])).count()
+    high_risk_identities = (
+        db.query(func.count(func.distinct(Report.identity_id)))
+        .filter(Report.status.in_(["critical", "flagged", "escalated"]))
+        .scalar()
+        or 0
+    )
 
-    category_counts = db.query(Report.report_type, func.count(Report.id)).group_by(Report.report_type).all()
+    window_start = datetime.now(timezone.utc) - timedelta(seconds=60)
+    reports_per_min = (
+        db.query(func.count(Report.id))
+        .filter(Report.created_at >= window_start)
+        .scalar()
+        or 0
+    )
+
+    category_counts = (
+        db.query(Report.report_type, func.count(Report.id))
+        .group_by(Report.report_type)
+        .all()
+    )
     categories = {cat.lower(): count for cat, count in category_counts if cat}
-    for k in ["fraud", "phishing", "impersonation", "harassment", "spam"]:
-        categories.setdefault(k, 0)
+    for category in ["fraud", "phishing", "impersonation", "harassment", "spam"]:
+        categories.setdefault(category, 0)
 
     return {
         "total_reports": total_reports,
         "total_identities": total_identities,
-        "high_risk_identities": escalated_count,
-        "reports_per_min": 24.0 if total_reports > 0 else 0,
+        "high_risk_identities": high_risk_identities,
+        "reports_per_min": reports_per_min,
         "active_subscribers": len(manager.active_connections),
         "categories": categories,
     }
-
 @router.post("", status_code=status.HTTP_201_CREATED)
 async def create_report(
     payload: ReportCreate,

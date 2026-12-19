@@ -227,7 +227,7 @@ export default function Dashboard(p) {
     ['Ingested reports', metrics && metrics.total_reports, hist.r, '#4c9ac9', Database, ''],
     ['Flagged entities', metrics && metrics.high_risk_identities, hist.f, '#f23838', AlertTriangle, ''],
     ['Event velocity', metrics && metrics.reports_per_min, hist.v, '#ffbd16', TrendingUp, 'req/min'],
-    ['Live stream nodes', metrics && metrics.active_subscribers, hist.n, '#13b96b', Radio, ''],
+    ['Live connections', metrics && metrics.active_subscribers, hist.n, '#13b96b', Radio, ''],
   ];
 
   return (
@@ -310,7 +310,7 @@ export default function Dashboard(p) {
                     <div className="rd-hist">
                       {matches.map((m, i) => (
                         <div className="rd-hist-i" key={m.id || i} style={{ '--i': Math.min(i, 8) }}>
-                          <div><b>{m.report_type || 'report'} {'\u00b7'} {m.status || 'logged'}</b><span>Risk {num(m.ml_risk_score)}%</span></div>
+                          <div><b>{m.report_type || 'report'} {'\u00b7'} {m.status || 'logged'}</b><span>Heuristic risk {num(m.ml_risk_score)}%</span></div>
                           {m.description ? <p>{m.description}</p> : null}
                           {m.evidence ? <p className="mono">Evidence: {m.evidence}</p> : null}
                           {m.created_at ? <small>{when(m.created_at)}</small> : null}
@@ -360,7 +360,7 @@ export default function Dashboard(p) {
                     <button type="button" key={it.id || `${it.contact_value}|${it.created_at}|${i}`} className="rd-item" style={{ '--c': cat.c, '--i': Math.min(i, 8) }} onClick={() => pick(it)}>
                       <div className="rd-item-h"><span className="mono">{it.contact_value}</span><i>{it.contact_type}</i><em>{it.report_type}</em></div>
                       {it.description ? <p>{it.description}</p> : null}
-                      <div className="rd-item-f"><span>ML confidence <b>{ml}%</b></span><span className="rd-meter"><u style={{ width: ml + '%' }} /></span><span>Urgency <b>{it.urgency_level || 'Standard'}</b></span></div>
+                      <div className="rd-item-f"><span>Heuristic risk score <b>{ml}%</b></span><span className="rd-meter"><u style={{ width: ml + '%' }} /></span><span>Urgency <b>{it.urgency_level || 'Standard'}</b></span></div>
                     </button>
                   );
                 })}
@@ -370,7 +370,7 @@ export default function Dashboard(p) {
               <div className="rd-card-h"><span><Radio size={16} aria-hidden="true" />Stream health</span><em className={online ? 'ok' : ''}>{online ? 'ONLINE' : 'RECONNECTING'}</em></div>
               <ul className="rd-health">
                 <li><span>Reports in view</span><b><Count value={(reports || []).length} /></b></li>
-                <li><span>Average ML confidence</span><b><Count value={avgMl} dec={1} />%</b></li>
+                <li><span>Average heuristic risk score</span><b><Count value={avgMl} dec={1} />%</b></li>
                 <li><span>Critical in view</span><b style={{ color: '#f23838' }}><Count value={criticalNow} /></b></li>
                 <li><span>Buffered while paused</span><b><Count value={p.bufferedCount} /></b></li>
               </ul>

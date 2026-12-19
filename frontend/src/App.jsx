@@ -64,7 +64,7 @@ export default function App() {
     total_identities: 0,
     high_risk_identities: 0,
     reports_per_min: 0,
-    active_subscribers: 1,
+    active_subscribers: 0,
     categories: {}
   });
 
@@ -103,11 +103,20 @@ export default function App() {
       setMetrics(data);
     } catch { /* ignored */ }
   };
+  const fetchReports = async () => {
+    try {
+      const data = await api('/reports?limit=50');
+      if (Array.isArray(data)) setReports(data);
+    } catch { /* ignored */ }
+  };
 
   useEffect(() => {
     if (!currentUser) return;
 
-    const initialTimer = setTimeout(fetchMetrics, 0);
+    const initialTimer = setTimeout(() => {
+      fetchMetrics();
+      fetchReports();
+    }, 0);
     const interval = setInterval(fetchMetrics, 4000);
 
     return () => {
@@ -370,7 +379,9 @@ export default function App() {
   const handleReport = async (e) => {
     e.preventDefault();
     const val = rep.contact_value.trim();
+    const description = rep.description.trim();
     if (!val) return setSubmitStatus({ msg: 'Please specify an entity value.', err: true });
+    if (!description) return setSubmitStatus({ msg: 'Please provide an incident description.', err: true });
 
     setLoading(true);
     setSubmitStatus({ msg: 'Dispatching incident...', err: false });
@@ -379,12 +390,13 @@ export default function App() {
       await api('/reports', 'POST', {
         ...rep,
         contact_value: val,
-        description: rep.description.trim() || 'Manual incident submission',
+        description,
         evidence: rep.evidence.trim() || null
       }, token);
 
       setSubmitStatus({ msg: 'Incident report verified and logged.', err: false });
       fetchMetrics();
+      fetchReports();
       setTimeout(() => setSubmitStatus({ msg: '', err: false }), 4000);
     } catch (err) {
       setSubmitStatus({ msg: err.message, err: true });
