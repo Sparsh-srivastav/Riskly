@@ -4,12 +4,7 @@ import ThreatGrid from './components/auth/ThreatGrid.jsx';
 import Dashboard from './components/dashboard/Dashboard.jsx';
 import ShieldField from './components/auth/ShieldField.jsx';
 import { useState, useEffect, useRef } from 'react';
-import { 
-  ShieldAlert, Activity, Search, RefreshCw, AlertTriangle, 
-  Send, KeyRound, Database, TrendingUp,
-  BarChart3, Radio
-} from 'lucide-react';
-import { downloadCSV, downloadJSON } from './utils/dossierExport';
+import { ShieldAlert } from 'lucide-react';
 
 import { applyTriageMutationToRows } from './utils/triageStream.js';
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
@@ -36,16 +31,8 @@ const api = async (path, method = 'GET', body = null, token = null) => {
   return data;
 };
 
-const VECTOR_CONFIG = {
-  fraud: { label: 'Fraud Scam', color: '#f43f5e', badge: 'bg-rose-500/10 text-rose-400 border-rose-500/20' },
-  phishing: { label: 'Phishing', color: '#f59e0b', badge: 'bg-amber-500/10 text-amber-400 border-amber-500/20' },
-  impersonation: { label: 'Impersonation', color: '#60A5FA', badge: 'bg-blue-500/10 text-blue-400 border-blue-500/20' },
-  harassment: { label: 'Harassment', color: '#38bdf8', badge: 'bg-sky-500/10 text-sky-400 border-sky-500/20' },
-  spam: { label: 'Spam Call', color: '#ef4444', badge: 'bg-red-500/10 text-red-400 border-red-500/20' },
-};
-
 export default function App() {
-  const [activeSection, setActiveSection] = useState('overview');
+  const [, setActiveSection] = useState('overview');
   const [token, setToken] = useState(() => localStorage.getItem('token') || '');
   const [currentUser, setCurrentUser] = useState(null);
   const [authChecking, setAuthChecking] = useState(
@@ -130,24 +117,60 @@ export default function App() {
       return;
     }
 
+    let active = true;
     let t;
+    let refreshing = false;
+
     const connect = () => {
+      if (!active) return;
+
       const ws = new WebSocket(WS_BASE);
       wsRef.current = ws;
-      ws.onopen = () => setWsStatus('Online');
+      let authenticated = false;
+
+      ws.onopen = () => {
+        if (!active) {
+          ws.close();
+          return;
+        }
+
+        setWsStatus('Authenticating');
+        const accessToken = localStorage.getItem('token') || token;
+
+        if (!accessToken) {
+          ws.close(4401, 'Authentication required');
+          return;
+        }
+
+        ws.send(JSON.stringify({ type: 'auth', token: accessToken }));
+      };
+
       ws.onmessage = (e) => {
+        if (!active) return;
+
         try {
           const item = JSON.parse(e.data);
+
+          if (item.type === 'auth_success') {
+            authenticated = true;
+            setWsStatus('Online');
+            return;
+          }
+
+          if (!authenticated) return;
+
           if (item.event_type === 'triage_mutation') {
             setReports(prev => applyTriageMutationToRows(prev, item));
             setBufferedReports(prev => applyTriageMutationToRows(prev, item));
             return;
           }
+
           if (streamPausedRef.current) {
             setBufferedReports(prev => [item, ...prev.slice(0, 99)]);
           } else {
             setReports(prev => [item, ...prev.slice(0, 49)]);
           }
+
           setMetrics(prev => {
             const cat = (item.report_type || 'fraud').toLowerCase();
             const currCats = { ...prev.categories };
@@ -160,18 +183,64 @@ export default function App() {
           });
         } catch { /* ignored */ }
       };
-      ws.onclose = () => {
+
+      ws.onclose = async (event) => {
+        if (!active) return;
+
+        if (event.code === 4401 && !refreshing) {
+          refreshing = true;
+          setWsStatus('Refreshing session');
+
+          try {
+            const refreshToken = localStorage.getItem('refresh_token');
+            if (!refreshToken) throw new Error('No refresh token');
+
+            const refreshed = await api('/auth/refresh', 'POST', {
+              refresh_token: refreshToken
+            });
+
+            if (!active) return;
+            if (!refreshed.access_token) throw new Error('Refresh failed');
+
+            localStorage.setItem('token', refreshed.access_token);
+            if (refreshed.refresh_token) {
+              localStorage.setItem('refresh_token', refreshed.refresh_token);
+            }
+            setToken(refreshed.access_token);
+          } catch {
+            if (!active) return;
+            localStorage.removeItem('token');
+            localStorage.removeItem('refresh_token');
+            setToken('');
+            setCurrentUser(null);
+            setWsStatus('Offline');
+          }
+          return;
+        }
+
+        if (event.code === 4403) {
+          setWsStatus('Offline');
+          return;
+        }
+
         setWsStatus('Reconnecting');
         t = setTimeout(connect, 3000);
       };
+
       ws.onerror = () => ws.close();
     };
+
     connect();
+
     return () => {
-      if (wsRef.current) wsRef.current.close();
+      active = false;
       clearTimeout(t);
+      if (wsRef.current) {
+        wsRef.current.close();
+        wsRef.current = null;
+      }
     };
-  }, [currentUser]);
+  }, [currentUser, token]);
 
   useEffect(() => {
     let active = true;
@@ -439,12 +508,6 @@ export default function App() {
     }
   };
 
-  const navigateToSection = (section) => {
-    setActiveSection(section);
-    const target = document.getElementById(`riskly-${section}`);
-    target?.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
-  };
-
   useEffect(() => {
     const sectionIds = ['overview', 'threat-intelligence', 'live-feed', 'analytics', 'message-scanner', 'report-incident', 'settings'];
     const elements = sectionIds.map(id => document.getElementById(`riskly-${id}`)).filter(Boolean);
@@ -461,7 +524,6 @@ export default function App() {
     return () => observer.disconnect();
   }, []);
 
-  const totalCatReports = Object.values(metrics.categories || {}).reduce((a, b) => a + b, 0) || 1;
 
   const filteredReports = reports.filter(item => {
     if (feedFilter === 'ALL') return true;
@@ -629,7 +691,7 @@ export default function App() {
                   autoComplete="new-password"
                   value={auth.password}
                   onChange={e => setAuth(a => ({ ...a, password: e.target.value }))}
-                  placeholder="Create a password (8â€“128 characters)"
+                  placeholder="Create a password (8-128 characters)"
                 />
               </label>
 
@@ -679,7 +741,7 @@ export default function App() {
               fontSize: '11px',
               color: 'var(--auth-muted)'
             }}>
-              Protected analyst access Â· Secure session verification
+              Protected analyst access - Secure session verification
             </p>
           </div>
         </section>

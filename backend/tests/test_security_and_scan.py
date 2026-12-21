@@ -9,13 +9,30 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from app.core.database import Base, get_db
-from app.core.security import get_current_user, require_admin
+from app.core.security import create_access_token, get_current_user, require_admin
 from app.main import app
 from app.models.refresh_token import RefreshToken
+from app.models.user import User
+from starlette.websockets import WebSocketDisconnect
 from app.routes.report import analyze_message, _extract_candidates
 from app.schemas.auth import RegisterRequest
 from app.schemas.report import MessageScanRequest
 from app.services.ws_manager import ConnectionManager
+
+def _seed_ws_user_and_token(session_factory, analyst_user):
+    with session_factory() as db:
+        db.add(
+            User(
+                id=analyst_user.id,
+                email=analyst_user.email,
+                password_hash="test-password-hash",
+                role=analyst_user.role,
+            )
+        )
+        db.commit()
+
+    return create_access_token(str(analyst_user.id), role=analyst_user.role)
+
 
 
 class DummyQuery:
@@ -153,8 +170,13 @@ def test_health_and_websocket_feed_handshake():
     client = TestClient(app)
     health_resp = client.get("/health")
     assert health_resp.status_code == 200
-    with client.websocket_connect("/ws/feed"):
-        pass
+
+    with client.websocket_connect("/ws/feed") as ws:
+        ws.send_json({"type": "auth"})
+        with pytest.raises(WebSocketDisconnect) as exc_info:
+            ws.receive_json()
+
+    assert exc_info.value.code == 4401
 
 
 def test_create_report_broadcasts_over_ws_feed(tmp_path):
@@ -169,6 +191,8 @@ def test_create_report_broadcasts_over_ws_feed(tmp_path):
         role="analyst",
         created_at=datetime.now(timezone.utc),
     )
+
+    ws_token = _seed_ws_user_and_token(TestingSessionLocal, analyst_user)
 
     def override_get_db():
         db = TestingSessionLocal()
@@ -185,6 +209,8 @@ def test_create_report_broadcasts_over_ws_feed(tmp_path):
     try:
         client = TestClient(app)
         with client.websocket_connect("/ws/feed") as ws:
+            ws.send_json({"type": "auth", "token": ws_token})
+            assert ws.receive_json() == {"type": "auth_success"}
             resp = client.post(
                 "/reports",
                 json={
@@ -218,6 +244,8 @@ def test_triage_mutation_broadcasts_and_validates_uuid(tmp_path):
         created_at=datetime.now(timezone.utc),
     )
 
+    ws_token = _seed_ws_user_and_token(TestingSessionLocal, analyst_user)
+
     def override_get_db():
         db = TestingSessionLocal()
         try:
@@ -239,6 +267,8 @@ def test_triage_mutation_broadcasts_and_validates_uuid(tmp_path):
         assert missing_resp.status_code == 404
 
         with client.websocket_connect("/ws/feed") as ws:
+            ws.send_json({"type": "auth", "token": ws_token})
+            assert ws.receive_json() == {"type": "auth_success"}
             create_resp = client.post(
                 "/reports",
                 json={
@@ -496,6 +526,8 @@ def test_triage_update_defaults_score_when_omitted(tmp_path):
         created_at=datetime.now(timezone.utc),
     )
 
+    ws_token = _seed_ws_user_and_token(TestingSessionLocal, analyst_user)
+
     def override_get_db():
         db = TestingSessionLocal()
         try:
@@ -511,6 +543,8 @@ def test_triage_update_defaults_score_when_omitted(tmp_path):
     try:
         client = TestClient(app)
         with client.websocket_connect("/ws/feed") as ws:
+            ws.send_json({"type": "auth", "token": ws_token})
+            assert ws.receive_json() == {"type": "auth_success"}
             create_resp = client.post(
                 "/reports",
                 json={

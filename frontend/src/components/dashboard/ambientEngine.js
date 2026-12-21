@@ -7,7 +7,7 @@ const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const rgba = (c, a) => 'rgba(' + (c[0] | 0) + ',' + (c[1] | 0) + ',' + (c[2] | 0) + ',' + clamp(a, 0, 1).toFixed(3) + ')';
 
 export function createAmbient(ctx) {
-  let nodes = [], key = '', time = 0, energy = 0, energyT = 0, sweep = -40;
+  let nodes = [], key = '', energy = 0, energyT = 0, sweep = -40;
   const ripples = [];
 
   function ensure(W, H) {
@@ -21,7 +21,6 @@ export function createAmbient(ctx) {
   }
 
   function update(dt, W, H) {
-    time += dt;
     energy += (energyT - energy) * clamp(3 * dt, 0, 1);
     const mul = 1 + energy * 2.4;
     sweep += ((H + 80) / 14) * dt * mul;

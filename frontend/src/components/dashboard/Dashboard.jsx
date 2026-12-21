@@ -21,11 +21,11 @@ const Shield = () => (<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><p
 
 function useInView(once = true) {
   const ref = useRef(null);
-  const [on, setOn] = useState(false);
+  const [on, setOn] = useState(() => typeof window !== 'undefined' && !('IntersectionObserver' in window));
   useEffect(() => {
     const el = ref.current;
     if (!el) return undefined;
-    if (!('IntersectionObserver' in window)) { setOn(true); return undefined; }
+    if (!('IntersectionObserver' in window)) return undefined;
     const io = new IntersectionObserver(([e]) => {
       if (e.isIntersecting) { setOn(true); if (once) io.disconnect(); } else if (!once) setOn(false);
     }, { rootMargin: '0px 0px -8% 0px', threshold: 0.1 });
@@ -47,7 +47,7 @@ function Count({ value, dec = 0 }) {
   useEffect(() => {
     if (!on) return undefined;
     const to = num(value);
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) { from.current = to; setShown(to); return undefined; }
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) { from.current = to; return undefined; }
     const a = from.current, t0 = performance.now();
     let raf = 0;
     const tick = (now) => {
@@ -58,7 +58,8 @@ function Count({ value, dec = 0 }) {
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
   }, [value, on]);
-  return <span ref={ref}>{shown.toLocaleString(undefined, { minimumFractionDigits: dec, maximumFractionDigits: dec })}</span>;
+  const displayValue = on && window.matchMedia('(prefers-reduced-motion: reduce)').matches ? num(value) : shown;
+  return <span ref={ref}>{displayValue.toLocaleString(undefined, { minimumFractionDigits: dec, maximumFractionDigits: dec })}</span>;
 }
 
 const RC = 2 * Math.PI * 52;
@@ -135,10 +136,13 @@ export default function Dashboard(p) {
   }, []);
 
   useEffect(() => {
-    setHist((h) => {
-      const push = (a, v) => [...a, num(v)].slice(-24);
-      return { r: push(h.r, metrics && metrics.total_reports), f: push(h.f, metrics && metrics.high_risk_identities), v: push(h.v, metrics && metrics.reports_per_min), n: push(h.n, metrics && metrics.active_subscribers) };
+    const frame = requestAnimationFrame(() => {
+      setHist((h) => {
+        const push = (a, v) => [...a, num(v)].slice(-24);
+        return { r: push(h.r, metrics && metrics.total_reports), f: push(h.f, metrics && metrics.high_risk_identities), v: push(h.v, metrics && metrics.reports_per_min), n: push(h.n, metrics && metrics.active_subscribers) };
+      });
     });
+    return () => cancelAnimationFrame(frame);
   }, [metrics]);
 
   useEffect(() => {
