@@ -27,6 +27,25 @@ VECTOR_WEIGHTS = {
     "spam": 10,
 }
 
+
+def risk_score_for_report_type(report_type: str) -> int:
+    """Return the current deterministic heuristic score for a report category."""
+    normalized_type = str(report_type or "").strip().lower()
+    return 85 if normalized_type in {"fraud", "impersonation"} else 45
+
+
+def risk_urgency_for_score(score: int) -> str:
+    """Map a bounded risk score to the shared urgency classification."""
+    bounded_score = max(0, min(100, int(score)))
+
+    if bounded_score >= 80:
+        return "critical"
+    if bounded_score >= 60:
+        return "high"
+    if bounded_score >= 35:
+        return "medium"
+    return "low"
+
 class TriageUpdate(BaseModel):
     urgency_level: Optional[str] = None
     ml_risk_score: Optional[int] = None
@@ -161,8 +180,8 @@ async def create_report(
     db.commit()
     db.refresh(report)
 
-    ml_conf = 85 if payload.report_type in ["fraud", "impersonation"] else 45
-    urgency = "critical" if report.status == "critical" else "low"
+    ml_conf = risk_score_for_report_type(report.report_type)
+    urgency = risk_urgency_for_score(ml_conf)
 
     await manager.broadcast({
         "id": str(report.id),
@@ -203,19 +222,32 @@ async def update_report_triage(
     if not report:
         raise HTTPException(status_code=404, detail="Incident report not found")
 
-    new_status = payload.status or payload.urgency_level or "escalated"
-    report.status = new_status.lower()
+    if payload.status is not None:
+        report.status = payload.status.strip().lower()
+
     db.commit()
     db.refresh(report)
 
     identity = db.query(ContactIdentity).filter(ContactIdentity.id == report.identity_id).first()
 
+    triage_score = (
+        max(0, min(100, payload.ml_risk_score))
+        if payload.ml_risk_score is not None
+        else risk_score_for_report_type(report.report_type)
+    )
+    urgency = (
+        "critical"
+        if report.status == "escalated"
+        else risk_urgency_for_score(triage_score)
+    )
+
     event_payload = {
         "event_type": "triage_mutation",
         "id": str(report.id),
         "contact_value": identity.normalized_value if identity else "",
-        "urgency_level": "critical" if report.status in ["critical", "escalated"] else "low",
-        "ml_risk_score": payload.ml_risk_score if payload.ml_risk_score is not None else 85,
+        "status": report.status,
+        "urgency_level": urgency,
+        "ml_risk_score": triage_score,
     }
     await manager.broadcast(event_payload)
 
@@ -256,7 +288,12 @@ def lookup_threat(
             "report_type": rep.report_type,
             "description": rep.description,
             "status": rep.status,
-            "ml_risk_score": 85 if rep.status in ["critical", "escalated"] else 45,
+            "ml_risk_score": risk_score_for_report_type(rep.report_type),
+            "urgency_level": (
+                "critical"
+                if rep.status == "escalated"
+                else risk_urgency_for_score(risk_score_for_report_type(rep.report_type))
+            ),
             "created_at": str(rep.created_at),
         })
 
@@ -451,8 +488,12 @@ def list_reports(
             "report_type": r.report_type,
             "description": r.description,
             "status": r.status,
-            "ml_risk_score": 85 if r.report_type in ["fraud", "impersonation"] else 45,
-            "urgency_level": "critical" if r.status in ["critical", "escalated"] else "low",
+            "ml_risk_score": risk_score_for_report_type(r.report_type),
+            "urgency_level": (
+                "critical"
+                if r.status == "escalated"
+                else risk_urgency_for_score(risk_score_for_report_type(r.report_type))
+            ),
             "created_at": str(r.created_at),
         }
         for r, i in rows

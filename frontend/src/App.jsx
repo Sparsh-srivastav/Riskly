@@ -489,7 +489,13 @@ export default function App() {
       const maxScore = matches.length
         ? Math.max(...matches.map(r => Number(r.ml_risk_score || 0)))
         : 0;
-      const riskLevel = maxScore >= 75 ? 'HIGH' : maxScore >= 45 ? 'MEDIUM' : 'LOW';
+      const riskLevel = maxScore >= 80
+        ? 'CRITICAL'
+        : maxScore >= 60
+          ? 'HIGH'
+          : maxScore >= 35
+            ? 'MEDIUM'
+            : 'LOW';
 
       setScanRes({
         found: matches.length > 0,

@@ -8,7 +8,7 @@
       ...row,
       urgency_level: mutation.urgency_level ?? row.urgency_level,
       ml_risk_score: mutation.ml_risk_score ?? row.ml_risk_score,
-      status: mutation.urgency_level === 'critical' ? 'escalated' : row.status,
+      status: mutation.status ?? row.status,
     };
   });
 };
