@@ -1,4 +1,4 @@
-﻿import os
+import os
 import sys
 import uuid
 import pytest
@@ -40,6 +40,7 @@ client = TestClient(app)
 
 @pytest.fixture(autouse=True)
 def clean_db():
+    app.dependency_overrides[get_db] = override_get_db
     Base.metadata.drop_all(bind=engine)
     Base.metadata.create_all(bind=engine)
     yield

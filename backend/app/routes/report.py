@@ -14,18 +14,12 @@ from app.models.user import User
 from app.core.normalizer import normalize_identifier, NormalizationError
 from app.schemas.report import ReportCreate, MessageScanRequest, MessageScanResponse, ExtractedEntityRisk
 from app.services.reputation import calculate_identity_reputation
+from ml.classifier import classifier
+from app.services.contact_identity import get_or_create_contact_identity
 from app.services.ws_manager import manager
 from app.core.security import get_current_user, require_role
 
 router = APIRouter(prefix="/reports", tags=["Reports"])
-
-VECTOR_WEIGHTS = {
-    "fraud": 30,
-    "phishing": 25,
-    "impersonation": 35,
-    "harassment": 20,
-    "spam": 10,
-}
 
 
 def risk_score_for_report_type(report_type: str) -> int:
@@ -50,6 +44,7 @@ class TriageUpdate(BaseModel):
     urgency_level: Optional[str] = None
     ml_risk_score: Optional[int] = None
     status: Optional[str] = None
+
 
 @router.get("/reputation")
 def get_reputation(
@@ -76,31 +71,17 @@ def get_reputation(
             "recidivism_multiplier": 1.0,
         }
 
-    reports = db.query(Report).filter(Report.identity_id == identity.id).all()
-    report_count = len(reports)
-    if report_count == 0:
-        return {
-            "contact_type": c_type,
-            "contact_value": c_val,
-            "score": 0,
-            "risk_level": "LOW",
-            "report_count": 0,
-            "recidivism_multiplier": 1.0,
-        }
-
-    base_score = sum(VECTOR_WEIGHTS.get((r.report_type or "").lower(), 20) for r in reports)
-    multiplier = round(1.0 + (report_count - 1) * 0.25, 2)
-    score = min(100, int(round(base_score * multiplier)))
-    risk_level = "HIGH" if score >= 75 else ("MEDIUM" if score >= 45 else "LOW")
+    reputation = calculate_identity_reputation(identity.id, db)
 
     return {
         "contact_type": c_type,
         "contact_value": c_val,
-        "score": score,
-        "risk_level": risk_level,
-        "report_count": report_count,
-        "recidivism_multiplier": multiplier,
+        "score": reputation["score"],
+        "risk_level": reputation["risk_level"],
+        "report_count": reputation["report_count"],
+        "recidivism_multiplier": reputation["recidivism_multiplier"],
     }
+
 
 @router.get("/analytics/summary")
 def get_analytics_summary(
@@ -148,22 +129,13 @@ async def create_report(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    c_type = payload.contact_type.lower()
-    c_val = payload.contact_value.strip()
-
-    identity = db.query(ContactIdentity).filter(
-        ContactIdentity.contact_type == c_type,
-        ContactIdentity.normalized_value == c_val,
-    ).first()
-
-    if not identity:
-        identity = ContactIdentity(
-            contact_type=c_type,
-            normalized_value=c_val,
-        )
-        db.add(identity)
-        db.commit()
-        db.refresh(identity)
+    identity = get_or_create_contact_identity(
+        contact_type=payload.contact_type,
+        contact_value=payload.contact_value,
+        db=db,
+    )
+    db.commit()
+    db.refresh(identity)
 
     reporter_id = current_user.id
 
@@ -305,13 +277,7 @@ UPI_PATTERN = re.compile(r"\b[a-zA-Z0-9._-]+@[a-zA-Z0-9.-]+\b")
 EMAIL_PATTERN = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
 PHONE_PATTERN = re.compile(r"(?:\+?\d[\d\s\-]{7,14}\d)")
 
-URGENCY_PATTERNS: List[Tuple[str, str, int]] = [
-    ("credential_or_otp_lure", r"\b(otp|one[\s-]?time[\s-]?password|pin|cvv|password|verify\s+account|kyc)\b", 28),
-    ("urgency_or_threat", r"\b(urgent|immediately|within\s+\d+\s*(?:hour|hr|minute|min)|suspended|blocked|freeze|legal\s+action|arrest)\b", 22),
-    ("payment_or_upi_lure", r"\b(refund|cashback|lottery|prize|claim\s+now|collect\s+request|upi|pay\s+now|fee)\b", 24),
-    ("impersonation_cue", r"\b(bank|rbi|customer\s+care|support|police|cyber\s+cell|income\s+tax|customs|parcel|courier)\b", 18),
-    ("shortened_or_suspicious_link", r"(?:bit\.ly|tinyurl\.com|t\.co|goo\.gl|ow\.ly|cutt\.ly|rb\.gy|is\.gd|ngrok|duckdns)", 20),
-]
+
 
 
 def _extract_candidates(text: str, sender: Optional[str]) -> List[Tuple[str, str]]:
@@ -385,13 +351,9 @@ def analyze_message(
     """
     searchable_text = f"{payload.subject or ''} {payload.sender or ''} {payload.content}".lower()
 
-    signals_detected: List[str] = []
-    heuristic_score = 0
-
-    for label, pattern, weight in URGENCY_PATTERNS:
-        if re.search(pattern, searchable_text, re.IGNORECASE):
-            signals_detected.append(label)
-            heuristic_score += weight
+    analysis = classifier.analyze(searchable_text)
+    signals_detected = analysis["signals_detected"]
+    heuristic_score = analysis["heuristic_score"]
 
     extracted_entities: List[ExtractedEntityRisk] = []
     max_entity_score = 0

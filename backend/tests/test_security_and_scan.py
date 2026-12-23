@@ -1585,3 +1585,80 @@ def test_logout_revokes_refresh_token(tmp_path):
         app.dependency_overrides.clear()
         engine.dispose()
 
+
+
+def test_create_report_reuses_canonical_phone_identity(tmp_path):
+    from app.models.contact_identity import ContactIdentity
+    from app.models.report import Report
+
+    db_file = tmp_path / "test_canonical_report_identity.db"
+    engine = create_engine(
+        f"sqlite:///{db_file}",
+        connect_args={"check_same_thread": False},
+    )
+    TestingSessionLocal = sessionmaker(
+        autocommit=False,
+        autoflush=False,
+        bind=engine,
+    )
+    Base.metadata.create_all(bind=engine)
+
+    analyst_user = SimpleNamespace(
+        id=uuid4(),
+        email="analyst@riskly.example",
+        role="analyst",
+        created_at=datetime.now(timezone.utc),
+    )
+
+    def override_get_db():
+        db = TestingSessionLocal()
+        try:
+            yield db
+        finally:
+            db.close()
+
+    def override_current_user():
+        return analyst_user
+
+    app.dependency_overrides[get_db] = override_get_db
+    app.dependency_overrides[get_current_user] = override_current_user
+
+    try:
+        client = TestClient(app)
+
+        first_response = client.post(
+            "/reports",
+            json={
+                "contact_type": "phone",
+                "contact_value": "+91 98765-43210",
+                "report_type": "fraud",
+            },
+        )
+        assert first_response.status_code == 201, first_response.text
+        assert first_response.json()["contact_value"] == "+919876543210"
+
+        second_response = client.post(
+            "/reports",
+            json={
+                "contact_type": "phone",
+                "contact_value": "+919876543210",
+                "report_type": "spam",
+            },
+        )
+        assert second_response.status_code == 201, second_response.text
+        assert second_response.json()["contact_value"] == "+919876543210"
+
+        with TestingSessionLocal() as db:
+            identities = db.query(ContactIdentity).filter(
+                ContactIdentity.contact_type == "phone",
+                ContactIdentity.normalized_value == "+919876543210",
+            ).all()
+            reports = db.query(Report).filter(
+                Report.identity_id == identities[0].id,
+            ).all()
+
+            assert len(identities) == 1
+            assert len(reports) == 2
+    finally:
+        app.dependency_overrides.clear()
+        engine.dispose()
